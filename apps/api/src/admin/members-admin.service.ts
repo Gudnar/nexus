@@ -1,8 +1,9 @@
 import { Inject, Injectable } from "@nestjs/common";
-import type { InvitationSummary, InviteUserRequest, MemberSummary, UpdateMemberRequest } from "@erp/contracts";
+import type { InvitationSummary, PasswordResetLinkResult, InviteUserRequest, MemberSummary, UpdateMemberRequest } from "@erp/contracts";
 import { uuidv7, writeAudit, type Tx } from "@erp/db";
 import { DB, type Db } from "../db";
 import type { RequestContext } from "../common/request-context";
+import { ResetLinkService } from "../account/reset-link.service";
 import { AppConfig } from "../config";
 import { MailService } from "../mail/mail.service";
 import { newToken } from "../security/crypto";
@@ -52,6 +53,7 @@ export class MembersAdminService {
     @Inject(DB) private readonly db: Db,
     @Inject(AppConfig) private readonly config: AppConfig,
     @Inject(MailService) private readonly mail: MailService,
+    @Inject(ResetLinkService) private readonly resetLinks: ResetLinkService,
   ) {}
 
   // ───────────── Usuarios ─────────────
@@ -113,6 +115,26 @@ export class MembersAdminService {
         before, after: { schedule: after!.schedule?.name ?? null, status: after!.status, role: after!.roles[0]?.role.code ?? null, allBranches: after!.allBranches, branches: after!.branchAccesses.map((a) => a.branch.code) },
       });
       return toSummary(after!, ctx.auth.userId);
+    });
+  }
+
+  /** Emite un enlace de un solo uso para que la persona fije su contraseña (nadie la define por ella). */
+  resetPassword(ctx: RequestContext, membershipId: string): Promise<PasswordResetLinkResult> {
+    return ctx.run(async (tx) => {
+      const actor = await loadActor(ctx, tx);
+      const [target] = await loadMembers(tx, { id: membershipId });
+      if (!target) throw notFound("Usuario");
+      if (target.userId === ctx.auth.userId) throw forbid("SELF_CHANGE", "Para cambiar tu contraseña usa Seguridad en tu cuenta.");
+      await this.assertCanManageTarget(tx, actor, target);
+      if (target.status !== "ACTIVE") throw conflict("NOT_ACTIVE", "Solo se restablece la contraseña de usuarios activos.");
+      const user = await this.db.user.findUniqueOrThrow({ where: { id: target.userId }, select: { id: true, name: true, email: true, active: true } });
+      if (!user.active) throw conflict("NOT_ACTIVE", "La cuenta está desactivada.");
+      const result = await this.resetLinks.issue(this.db, user);
+      await writeAudit(tx, ctx.auth.tenantId, {
+        action: "user.password_reset_issued", entityType: "membership", entityId: membershipId, actorUserId: ctx.auth.userId,
+        after: { emailSent: result.emailSent, linkShown: result.resetUrl !== null },
+      });
+      return result;
     });
   }
 

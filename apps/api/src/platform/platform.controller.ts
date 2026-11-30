@@ -81,6 +81,12 @@ export class PlatformController {
   @Public() @UseGuards(PlatformGuard) @Post("tenants") @HttpCode(200)
   createTenant(@Body(new ZodPipe(CreateTenantRequest)) body: CreateTenantRequest, @Req() req: PlatformRequest) { return this.tenants.create(body, req.platformUserId!); }
 
+  @Public() @UseGuards(PlatformGuard) @Get("tenants/:id/admins")
+  tenantAdmins(@Param("id", new ParseUUIDPipe()) id: string) { return this.tenants.admins(id); }
+
+  @Public() @UseGuards(PlatformGuard) @Post("tenants/:id/admins/:userId/password-reset") @HttpCode(200)
+  resetAdminPassword(@Param("id", new ParseUUIDPipe()) id: string, @Param("userId", new ParseUUIDPipe()) userId: string, @Req() req: PlatformRequest) { return this.tenants.resetAdminPassword(id, userId, req.platformUserId!); }
+
   @Public() @UseGuards(PlatformGuard) @Patch("tenants/:id")
   updateTenant(@Param("id", new ParseUUIDPipe()) id: string, @Body(new ZodPipe(UpdateTenantRequest)) body: UpdateTenantRequest, @Req() req: PlatformRequest) { return this.tenants.update(id, body, req.platformUserId!); }
 }

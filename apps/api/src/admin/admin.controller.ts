@@ -56,6 +56,13 @@ export class AdminMembersController {
     return this.members.update(ctx, id, body);
   }
 
+  @Post("users/:id/password-reset")
+  @HttpCode(200)
+  @RequirePermission("users.manage")
+  resetPassword(@Ctx() ctx: RequestContext, @Param("id", uuid) id: string) {
+    return this.members.resetPassword(ctx, id);
+  }
+
   @Get("invitations")
   @RequirePermission("users.read")
   invitations(@Ctx() ctx: RequestContext) {

@@ -4,6 +4,7 @@ import { AccountController } from "./account/account.controller";
 import { AccountService } from "./account/account.service";
 import { MfaService } from "./account/mfa.service";
 import { RecoveryChannels, RecoveryService } from "./account/recovery.service";
+import { ResetLinkService } from "./account/reset-link.service";
 import { AdminBranchesController, AdminMembersController, AdminRolesController, AdminSchedulesController, PublicInvitationsController } from "./admin/admin.controller";
 import { SchedulesAdminService } from "./admin/schedules-admin.service";
 import { AccessScheduleService } from "./access/access-schedule.service";
@@ -112,6 +113,7 @@ class HealthController {
     SecondFactorService,
     RecoveryChannels,
     RecoveryService,
+    ResetLinkService,
     AccountService,
     MfaService,
     PlatformSettingsService,

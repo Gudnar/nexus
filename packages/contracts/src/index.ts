@@ -1570,6 +1570,25 @@ export const CreateTenantResult = z.object({
 });
 export type CreateTenantResult = z.infer<typeof CreateTenantResult>;
 
+/** Administrador de una empresa, tal como lo ve la consola de plataforma (solo datos de cuenta). */
+export const PlatformTenantAdmin = z.object({
+  userId: z.string(), name: z.string(), email: z.string(), username: z.string().nullable(),
+});
+export type PlatformTenantAdmin = z.infer<typeof PlatformTenantAdmin>;
+
+/**
+ * Enlace de un solo uso para que una persona fije su contraseña. `resetUrl` solo viaja a quien lo pidió cuando la cuenta
+ * pertenece únicamente a esa empresa; si la persona también está en otras, el enlace va solo por correo (nunca se muestra).
+ */
+export const PasswordResetLinkResult = z.object({
+  resetUrl: z.string().nullable(),
+  emailSent: z.boolean(),
+  expiresInHours: z.number(),
+  userName: z.string(),
+  email: z.string(),
+});
+export type PasswordResetLinkResult = z.infer<typeof PasswordResetLinkResult>;
+
 // ───────────── Edición masiva de precios (hoja tipo Excel) ─────────────
 
 export const PriceGridRow = z.object({

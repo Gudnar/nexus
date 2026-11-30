@@ -1,12 +1,13 @@
 "use client";
 
-import type { BranchDetail, InvitationSummary, MemberSummary, RoleSummary, ScheduleSummary } from "@erp/contracts";
+import type { BranchDetail, InvitationSummary, MemberSummary, PasswordResetLinkResult, RoleSummary, ScheduleSummary } from "@erp/contracts";
 import { Loader2, MailPlus, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { BranchAccessPicker, toAccessPayload, type AccessValue } from "@/components/branch-access-picker";
 import { ChangePasswordButton } from "@/components/change-password";
 import { Modal } from "@/components/modal";
+import { ResetLinkResult } from "@/components/reset-link-result";
 import { btnPrimary, btnSecondary, Card, EmptyState, inputCls, StatusBadge } from "@/components/ui";
 import { bff, errorText, type ApiResult } from "@/lib/client-api";
 import { STATUS_LABELS } from "@/lib/labels";
@@ -45,6 +46,16 @@ export function UsersManager({ members, invitations, roles, branches, schedules,
   // Solo se ofrecen roles que quien administra puede otorgar (la API lo exige igualmente).
   const mine = new Set(myPermissions);
   const assignable = roles.filter((r) => r.permissions.every((p) => mine.has(p)));
+
+  const [resetLink, setResetLink] = useState<PasswordResetLinkResult | null>(null);
+  async function resetPassword(m: MemberSummary) {
+    if (!window.confirm(`¿Restablecer la contraseña de ${m.name}? Se genera un enlace de un solo uso para que ella o él cree una nueva; la actual sigue funcionando hasta entonces.`)) return;
+    setBusy(m.membershipId); setError(null); setNotice(null);
+    const r = await bff<PasswordResetLinkResult>(`/bff/api/admin/users/${m.membershipId}/password-reset`, "POST");
+    setBusy(null);
+    if (!r.ok) return setError(errorText(r));
+    setResetLink(r.data);
+  }
 
   async function act(key: string, call: () => Promise<ApiResult>, ok?: string) {
     setBusy(key);
@@ -128,6 +139,7 @@ export function UsersManager({ members, invitations, roles, branches, schedules,
                             ) : (
                               <>
                                 <button className={`${btnSecondary} h-8 px-3`} onClick={() => setEditing(m)}>Editar acceso</button>
+                                {m.status === "ACTIVE" && <button className={`${btnSecondary} h-8 px-3`} disabled={busy === m.membershipId} onClick={() => resetPassword(m)} aria-label={`Restablecer contraseña de ${m.name}`}>Restablecer contraseña</button>}
                                 <button className={`${btnSecondary} h-8 px-3`} disabled={busy === m.membershipId}
                                   onClick={() => act(m.membershipId, () => bff(`/bff/api/admin/users/${m.membershipId}`, "PATCH", { status: m.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE" }),
                                     m.status === "ACTIVE" ? `${m.name} fue suspendido y sus sesiones se cerraron.` : `${m.name} fue reactivado.`)}>
@@ -190,6 +202,7 @@ export function UsersManager({ members, invitations, roles, branches, schedules,
         )}
       </Card>
 
+      <Modal open={resetLink !== null} onClose={() => setResetLink(null)} title="Restablecer contraseña">{resetLink && <ResetLinkResult r={resetLink} onClose={() => setResetLink(null)} />}</Modal>
       <Modal open={inviting} onClose={() => setInviting(false)} title="Invitar usuario" size="lg">
         {inviting && (
           <InviteForm roles={assignable} branches={branches} canGrantAll={canGrantAll}

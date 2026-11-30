@@ -15,6 +15,7 @@ const ALLOWED = [
   /^me\/password$/,
   /^me\/mfa\/(setup|enable|disable|recovery-codes)$/,
   new RegExp(`^admin/(branches|users|roles|schedules)(/${ID})?$`),
+  new RegExp(`^admin/users/${ID}/password-reset$`),
   new RegExp(`^admin/invitations(/${ID}(/resend)?)?$`),
   new RegExp(`^catalog/(units|categories|brands|products)(/${ID})?$`),
   new RegExp(`^catalog/products/${ID}/images(/signature|/upload|/${ID}(/primary)?)?$`),

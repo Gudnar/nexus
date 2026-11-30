@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
-import type { CreateTenantRequest, CreateTenantResult, PlatformPlanInput, PlatformPlanPatch, PlatformPlanView, PlatformTenantView, UpdateTenantRequest } from "@erp/contracts";
+import type { CreateTenantRequest, CreateTenantResult, PasswordResetLinkResult, PlatformTenantAdmin, PlatformPlanInput, PlatformPlanPatch, PlatformPlanView, PlatformTenantView, UpdateTenantRequest } from "@erp/contracts";
 import { provisionTenant, uuidv7, withTenant, writeAudit } from "@erp/db";
 import { PasswordService } from "../auth/password.service";
+import { ResetLinkService } from "../account/reset-link.service";
 import { AppConfig } from "../config";
 import { PLATFORM_DB, type Db } from "../db";
 import { MailService } from "../mail/mail.service";
@@ -27,6 +28,7 @@ export class PlatformTenantsService {
     @Inject(AppConfig) private readonly config: AppConfig,
     @Inject(PasswordService) private readonly passwords: PasswordService,
     @Inject(MailService) private readonly mail: MailService,
+    @Inject(ResetLinkService) private readonly resetLinks: ResetLinkService,
   ) {}
 
   async plans(): Promise<PlatformPlanView[]> {
@@ -117,6 +119,29 @@ export class PlatformTenantsService {
     await withTenant(db, p.tenantId, (tx) => writeAudit(tx, p.tenantId, { action: "platform.tenant_created", entityType: "tenant", entityId: p.tenantId, after: { plan: plan.code, status: input.status, platformUserId } }));
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: p.tenantId }, include: { plan: { select: { code: true, name: true } } } });
     return { tenant: await this.view(db, tenant), setupUrl, adminAlreadyExisted: !!existing, emailSent };
+  }
+
+  /** Administradores activos de la empresa (rol admin): solo datos de cuenta. */
+  async admins(tenantId: string): Promise<PlatformTenantAdmin[]> {
+    const db = requirePlatformDb(this.platformDb);
+    if (!(await db.tenant.findUnique({ where: { id: tenantId }, select: { id: true } }))) throw new NotFoundException({ code: "NOT_FOUND", message: "Empresa no encontrada" });
+    const rows = await withTenant(db, tenantId, (tx) => tx.membership.findMany({
+      where: { status: "ACTIVE", roles: { some: { role: { code: "admin" } } } },
+      orderBy: { createdAt: "asc" }, select: { user: { select: { id: true, name: true, email: true, username: true } } },
+    }));
+    return rows.map((r) => ({ userId: r.user.id, name: r.user.name, email: r.user.email, username: r.user.username }));
+  }
+
+  /** Enlace de restablecimiento para un administrador de la empresa. La plataforma no fija ni ve contraseñas. */
+  async resetAdminPassword(tenantId: string, userId: string, platformUserId: string): Promise<PasswordResetLinkResult> {
+    const db = requirePlatformDb(this.platformDb);
+    const admin = (await this.admins(tenantId)).find((a) => a.userId === userId);
+    if (!admin) throw new NotFoundException({ code: "NOT_FOUND", message: "Esa persona no es administradora activa de la empresa." });
+    const user = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { id: true, name: true, email: true, active: true } });
+    if (!user.active) throw new ConflictException({ code: "NOT_ACTIVE", message: "La cuenta está desactivada." });
+    const result = await this.resetLinks.issue(db, user);
+    await withTenant(db, tenantId, (tx) => writeAudit(tx, tenantId, { action: "platform.admin_password_reset_issued", entityType: "user", entityId: userId, after: { platformUserId, emailSent: result.emailSent, linkShown: result.resetUrl !== null } }));
+    return result;
   }
 
   async update(id: string, input: UpdateTenantRequest, platformUserId: string): Promise<PlatformTenantView> {
