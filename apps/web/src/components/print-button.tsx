@@ -1,6 +1,6 @@
 "use client";
 
-import type { DocPaper, PrinterView, RenderedDocument, TextPrintResult } from "@erp/contracts";
+import type { DocPaper, DocumentType, PrinterView, RenderedDocument, TextPrintResult } from "@erp/contracts";
 import { Loader2, Printer } from "lucide-react";
 import { useEffect, useState } from "react";
 import { btnSecondary } from "@/components/ui";
@@ -17,7 +17,7 @@ const safe = { get: () => { try { return localStorage.getItem(KEY) ?? ""; } catc
  * Imprime un documento. Con una impresora de tickets (modo texto) el ticket sale directo: el servidor lo envía por red, o el navegador
  * por USB o puerto serie. Sin ella, se abre el diálogo de impresión del navegador con el documento con formato.
  */
-export function PrintButton({ docType, id, label = "Imprimir", iconOnly = false, className, params }: { docType: "SALE_RECEIPT" | "QUOTE" | "PURCHASE_ORDER" | "SUPPLIER_DEPOSIT"; id: string; label?: string; iconOnly?: boolean; className?: string; params?: { amount?: number; concept?: string } }) {
+export function PrintButton({ docType, id, label = "Imprimir", iconOnly = false, className, params }: { docType: DocumentType; id: string; label?: string; iconOnly?: boolean; className?: string; params?: { amount?: number; concept?: string; date?: string } }) {
   const [paper, setPaper] = useState<"" | DocPaper>("");
   const [printers, setPrinters] = useState<PrinterView[]>([]);
   const [target, setTarget] = useState(""); // "" = diálogo del navegador; si no, id de una impresora de tickets
@@ -41,6 +41,7 @@ export function PrintButton({ docType, id, label = "Imprimir", iconOnly = false,
     if (paper) qs.set("paper", paper);
     if (params?.amount !== undefined) qs.set("amount", String(params.amount));
     if (params?.concept) qs.set("concept", params.concept);
+    if (params?.date) qs.set("date", params.date);
     const r = await bff<RenderedDocument>(`/bff/api/documents/render/${docType}/${id}${qs.size ? `?${qs}` : ""}`, "GET");
     if (!r.ok) return setMsg({ ok: false, text: errorText(r) });
     document.querySelectorAll("iframe[data-testid=print-frame]").forEach((f) => f.remove());
@@ -56,7 +57,7 @@ export function PrintButton({ docType, id, label = "Imprimir", iconOnly = false,
   }
 
   async function printTicket() {
-    const r = await bff<TextPrintResult>(`/bff/api/documents/print/${docType}/${id}`, "POST", { printerId: target, ...(params?.amount !== undefined ? { amount: params.amount } : {}), ...(params?.concept ? { concept: params.concept } : {}) });
+    const r = await bff<TextPrintResult>(`/bff/api/documents/print/${docType}/${id}`, "POST", { printerId: target, ...(params?.amount !== undefined ? { amount: params.amount } : {}), ...(params?.concept ? { concept: params.concept } : {}), ...(params?.date ? { date: params.date } : {}) });
     if (!r.ok) return setMsg({ ok: false, text: errorText(r) });
     try {
       if (!r.data.delivered) await sendToLocalPrinter(r.data);

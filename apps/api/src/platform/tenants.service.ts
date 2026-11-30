@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
-import type { CreateTenantRequest, CreateTenantResult, PlatformPlanView, PlatformTenantView, UpdateTenantRequest } from "@erp/contracts";
+import type { CreateTenantRequest, CreateTenantResult, PlatformPlanInput, PlatformPlanPatch, PlatformPlanView, PlatformTenantView, UpdateTenantRequest } from "@erp/contracts";
 import { provisionTenant, uuidv7, withTenant, writeAudit } from "@erp/db";
 import { PasswordService } from "../auth/password.service";
 import { AppConfig } from "../config";
@@ -30,8 +30,46 @@ export class PlatformTenantsService {
   ) {}
 
   async plans(): Promise<PlatformPlanView[]> {
-    const rows = await requirePlatformDb(this.platformDb).plan.findMany({ orderBy: { code: "asc" } });
-    return rows.map((p) => ({ code: p.code, name: p.name, limits: (p.limits ?? {}) as Record<string, number> }));
+    const rows = await requirePlatformDb(this.platformDb).plan.findMany({ orderBy: { code: "asc" }, include: { _count: { select: { tenants: true } } } });
+    return rows.map((p) => ({ code: p.code, name: p.name, limits: (p.limits ?? {}) as Record<string, number>, tenants: p._count.tenants }));
+  }
+
+  private limitsOf(maxUsers: number | null | undefined, maxBranches: number | null | undefined): Record<string, number> {
+    return { ...(maxUsers ? { maxUsers } : {}), ...(maxBranches ? { maxBranches } : {}) };
+  }
+
+  async createPlan(input: PlatformPlanInput): Promise<PlatformPlanView> {
+    const db = requirePlatformDb(this.platformDb);
+    if (await db.plan.findUnique({ where: { code: input.code }, select: { id: true } })) throw new ConflictException({ code: "PLAN_EXISTS", message: "Ya existe un plan con ese código." });
+    const p = await db.plan.create({ data: { id: uuidv7(), code: input.code, name: input.name, limits: this.limitsOf(input.maxUsers, input.maxBranches) } });
+    return { code: p.code, name: p.name, limits: p.limits as Record<string, number>, tenants: 0 };
+  }
+
+  /** Cambia nombre y topes. Los topes rigen para lo que se cree de ahí en adelante: una empresa que ya los supera conserva lo que tiene. */
+  async updatePlan(code: string, input: PlatformPlanPatch, platformUserId: string): Promise<PlatformPlanView> {
+    const db = requirePlatformDb(this.platformDb);
+    const cur = await db.plan.findUnique({ where: { code }, include: { tenants: { select: { id: true } } } });
+    if (!cur) throw new NotFoundException({ code: "NOT_FOUND", message: "Plan no encontrado" });
+    const old = (cur.limits ?? {}) as Record<string, number>;
+    const next = { ...old };
+    for (const [key, v] of [["maxUsers", input.maxUsers], ["maxBranches", input.maxBranches]] as const) {
+      if (v === undefined) continue;
+      if (v === null) delete next[key]; else next[key] = v;
+    }
+    await db.plan.update({ where: { id: cur.id }, data: { ...(input.name ? { name: input.name } : {}), limits: next } });
+    if (JSON.stringify(old) !== JSON.stringify(next)) {
+      for (const t of cur.tenants) await withTenant(db, t.id, (tx) => writeAudit(tx, t.id, { action: "platform.plan_limits_changed", entityType: "plan", entityId: cur.id, before: { code, limits: old }, after: { limits: next, platformUserId } }));
+    }
+    return (await this.plans()).find((p) => p.code === code)!;
+  }
+
+  async deletePlan(code: string): Promise<{ ok: true }> {
+    const db = requirePlatformDb(this.platformDb);
+    const cur = await db.plan.findUnique({ where: { code }, include: { _count: { select: { tenants: true } } } });
+    if (!cur) throw new NotFoundException({ code: "NOT_FOUND", message: "Plan no encontrado" });
+    if (cur._count.tenants > 0) throw new ConflictException({ code: "PLAN_IN_USE", message: `No se puede eliminar: ${cur._count.tenants} empresa(s) lo usan. Pásalas a otro plan primero.` });
+    await db.plan.delete({ where: { id: cur.id } });
+    return { ok: true };
   }
 
   async list(): Promise<PlatformTenantView[]> {

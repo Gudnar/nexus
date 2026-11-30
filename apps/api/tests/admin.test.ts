@@ -359,7 +359,7 @@ describe("sin escalada de privilegios", () => {
   before(async () => {
     const r = await api(admin, "POST", "/admin/roles", {
       name: "Gestor de sucursal",
-      permissions: ["users.read", "users.manage", "branches.read", "catalog.read", "pricing.read", "taxes.read", "customers.read", "customers.manage", "sales.read", "sales.create", "sales.update_draft", "sales.confirm", "sales.request_void", "sales.collect", "sales.collect_pending", "inventory.read", "inventory.reserve", "cash.read", "cash.open_session", "cash.close_session", "approvals.read"],
+      permissions: ["users.read", "users.manage", "branches.read", "catalog.read", "pricing.read", "taxes.read", "customers.read", "customers.manage", "sales.read", "sales.create", "sales.update_draft", "sales.confirm", "sales.request_void", "sales.collect", "sales.collect_pending", "inventory.read", "inventory.reserve", "cash.read", "cash.open_session", "cash.close_session", "approvals.read", "finance.entries.read", "finance.entries.create"],
     });
     gestorRole = r.json.id;
     gestor = await onboard(admin, "gestor@test.local", gestorRole, [{ branchId: world.a1, accessLevel: "MANAGE" }], "Gestor Uno");

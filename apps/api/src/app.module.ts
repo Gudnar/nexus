@@ -29,6 +29,9 @@ import { PurchasingController } from "./purchasing/purchasing.controller";
 import { PurchasingService } from "./purchasing/purchasing.service";
 import { FinanceController } from "./finance/finance.controller";
 import { FinanceService } from "./finance/finance.service";
+import { FinanceEntriesService } from "./finance/entries.service";
+import { FinanceResultsService } from "./finance/results.service";
+import { FinanceFundService } from "./finance/fund.service";
 import { DocumentsController } from "./documents/documents.controller";
 import { DocumentsService } from "./documents/documents.service";
 import { MediaController } from "./media/media.controller";
@@ -41,6 +44,11 @@ import { ApprovalsService } from "./approvals/approvals.service";
 import { NotificationsService } from "./approvals/notifications.service";
 import { CashController } from "./cash/cash.controller";
 import { CashService } from "./cash/cash.service";
+import { CashDailyService } from "./cash/daily.service";
+import { CashClosingsService } from "./cash/closings.service";
+import { PaymentsLedgerService } from "./finance/payments.service";
+import { ReportsController } from "./reports/reports.controller";
+import { ReportsService } from "./reports/reports.service";
 import { CountsService } from "./inventory/counts.service";
 import { ReservationsService } from "./inventory/reservations.service";
 import { TransfersController } from "./inventory/transfers.controller";
@@ -88,7 +96,7 @@ class HealthController {
   controllers: [
     HealthController, AuthController, MeController, AccountController, BranchesController, DashboardController,
     PublicController, DevController, PlatformController, CatalogController,
-    PricingController, TaxesController, ImportsController, ExportsController, InventoryController, TransfersController, PurchasingController, SalesController, CashController, FinanceController, ApprovalsController, DocumentsController, IntegrationsController, MediaController,
+    PricingController, TaxesController, ImportsController, ExportsController, InventoryController, TransfersController, PurchasingController, SalesController, CashController, FinanceController, ReportsController, ApprovalsController, DocumentsController, IntegrationsController, MediaController,
     AdminBranchesController, AdminMembersController, AdminRolesController, AdminSchedulesController, PublicInvitationsController,
   ],
   providers: [
@@ -127,7 +135,14 @@ class HealthController {
     TransfersService,
     CountsService,
     CashService,
+    CashDailyService,
+    CashClosingsService,
+    PaymentsLedgerService,
+    ReportsService,
     FinanceService,
+    FinanceEntriesService,
+    FinanceResultsService,
+    FinanceFundService,
     ApprovalsService,
     IntegrationsService,
     ProductGroupsService,

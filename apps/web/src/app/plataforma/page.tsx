@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Card, CardHeader } from "@/components/ui";
 import { getPlatformPlans, getPlatformSettings, getPlatformTenants } from "@/lib/api";
+import { PlansManager } from "./plans-manager";
 import { PlatformLogout, PlatformRegistration } from "./platform-console";
 import { TenantsManager } from "./tenants-manager";
 
@@ -28,6 +29,8 @@ export default async function PlatformPage() {
           <CardHeader title="Registro de nuevas empresas" />
           <PlatformRegistration enabled={settings.registration.enabled} />
         </Card>
+        <h2 className="mb-4 mt-10 text-[20px] font-[650] text-ink">Planes</h2>
+        <PlansManager plans={plans ?? []} />
         <h2 className="mb-4 mt-10 text-[20px] font-[650] text-ink">Empresas</h2>
         <TenantsManager tenants={tenants ?? []} plans={plans ?? []} />
       </main>

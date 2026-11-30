@@ -1,8 +1,8 @@
 import {
-  type CanActivate, Body, Controller, Get, HttpCode, Inject, Injectable, Param, ParseUUIDPipe, Patch, Put, Post, Req, UseGuards,
+  type CanActivate, Body, Controller, Delete, Get, HttpCode, Inject, Injectable, Param, ParseUUIDPipe, Patch, Put, Post, Req, UseGuards,
   type ExecutionContext, UnauthorizedException,
 } from "@nestjs/common";
-import { CreateTenantRequest, PlatformLoginRequest, SetRegistrationRequest, UpdateTenantRequest } from "@erp/contracts";
+import { CreateTenantRequest, PlatformLoginRequest, PlatformPlanInput, PlatformPlanPatch, SetRegistrationRequest, UpdateTenantRequest } from "@erp/contracts";
 import { TokenService } from "../auth/token.service";
 import { Public, type AppRequest } from "../common/decorators";
 import { ZodPipe } from "../common/zod.pipe";
@@ -65,6 +65,15 @@ export class PlatformController {
 
   @Public() @UseGuards(PlatformGuard) @Get("plans")
   plans() { return this.tenants.plans(); }
+
+  @Public() @UseGuards(PlatformGuard) @Post("plans")
+  createPlan(@Body(new ZodPipe(PlatformPlanInput)) body: PlatformPlanInput) { return this.tenants.createPlan(body); }
+
+  @Public() @UseGuards(PlatformGuard) @Patch("plans/:code")
+  updatePlan(@Param("code") code: string, @Body(new ZodPipe(PlatformPlanPatch)) body: PlatformPlanPatch, @Req() req: PlatformRequest) { return this.tenants.updatePlan(code, body, req.platformUserId!); }
+
+  @Public() @UseGuards(PlatformGuard) @Delete("plans/:code") @HttpCode(200)
+  deletePlan(@Param("code") code: string) { return this.tenants.deletePlan(code); }
 
   @Public() @UseGuards(PlatformGuard) @Get("tenants")
   listTenants() { return this.tenants.list(); }

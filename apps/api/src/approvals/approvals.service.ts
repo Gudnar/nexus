@@ -20,6 +20,7 @@ export const EVENTS: Record<(typeof APPROVAL_EVENTS)[number], { label: string; e
   CASH_DIFFERENCE: { label: "Diferencia de caja", executable: false },
   CASH_REOPEN: { label: "Reapertura de caja", executable: false },
   PURCHASE_HIGH: { label: "Compra sobre el límite", executable: false },
+  FINANCE_EXPENSE_HIGH: { label: "Gasto sobre el límite", executable: false },
 };
 type EventKey = keyof typeof EVENTS;
 const isEvent = (s: string): s is EventKey => s in EVENTS;

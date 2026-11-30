@@ -4,6 +4,7 @@ import type {
   CashSessionDetail, CashSessionSummary, CashSettings, CashTransferInput, PaymentMethod,
 } from "@erp/contracts";
 import { Prisma, nextSequenceNumber, uuidv7, writeAudit, type BranchAccessLevel, type Tx } from "@erp/db";
+import { approvalRequired } from "../finance/approval-gate";
 import { badRequest, conflict, forbid, notFound } from "../admin/actor";
 import type { RequestContext } from "../common/request-context";
 
@@ -184,6 +185,10 @@ export class CashService {
       const s = await this.lock(ctx, tx, id, "operate");
       if (s.status !== "OPEN") throw conflict("SESSION_NOT_OPEN", "El turno no está abierto.");
       const out = input.type !== "INCOME";
+      // Un gasto sobre el límite exige aprobación: no se puede esquivar registrándolo directo en el turno.
+      if (input.type === "EXPENSE" && (await approvalRequired(tx, "FINANCE_EXPENSE_HIGH", input.amount))) {
+        throw conflict("APPROVAL_REQUIRED", "Este gasto requiere aprobación: regístralo desde Finanzas → Ingresos y gastos.");
+      }
       if (out && input.method === "CASH") {
         const have = await this.expectedCash(tx, id);
         if (D(input.amount).gt(have)) throw conflict("INSUFFICIENT_CASH", `No hay tanto efectivo en la caja (esperado ${have.toString()}).`);
@@ -353,7 +358,7 @@ export class CashService {
    */
   async attach(
     tx: Tx, ctx: RequestContext,
-    p: { branchId: string; method: PaymentMethod; amount: Prisma.Decimal.Value; direction: "IN" | "OUT"; sourceType: string; sourceId: string; note?: string; requestedSessionId?: string; movementType?: "SALE_PAYMENT" | "REFUND" | "SUPPLIER_PAYMENT" },
+    p: { branchId: string; method: PaymentMethod; amount: Prisma.Decimal.Value; direction: "IN" | "OUT"; sourceType: string; sourceId: string; note?: string; requestedSessionId?: string; movementType?: "SALE_PAYMENT" | "REFUND" | "SUPPLIER_PAYMENT" | "INCOME" | "EXPENSE" | "WITHDRAWAL" | "REVERSAL"; reversalOfId?: string },
   ): Promise<string | null> {
     const regs = await tx.cashRegister.count({ where: { branchId: p.branchId, status: "ACTIVE" } });
     if (regs === 0) return null;
@@ -378,7 +383,7 @@ export class CashService {
     }
     await this.post(tx, ctx, {
       sessionId: pick.id, branchId: p.branchId, type: p.movementType ?? (p.direction === "IN" ? "SALE_PAYMENT" : "REFUND"), method: p.method, amount: p.direction === "IN" ? amount : amount.neg(),
-      sourceType: p.sourceType, sourceId: p.sourceId, note: p.note,
+      sourceType: p.sourceType, sourceId: p.sourceId, note: p.note, reversalOfId: p.reversalOfId,
     });
     return pick.id;
   }

@@ -6,7 +6,11 @@ import { API_URL, AT_COOKIE, BRANCH_COOKIE, RT_COOKIE, sessionCookie } from "./s
 /** Las rutas BFF solo aceptan JSON del mismo origen (defensa CSRF junto con SameSite=Lax). */
 export function checkSameOriginJson(req: Request, requireJson = true): NextResponse | null {
   const origin = req.headers.get("origin");
-  if (origin && new URL(origin).host !== req.headers.get("host")) {
+  // Detrás de un proxy inverso (Apache, Nginx) el Host que llega es el interno; el original viaja en X-Forwarded-Host.
+  const hosts = [req.headers.get("host"), req.headers.get("x-forwarded-host")?.split(",")[0]?.trim()].filter(Boolean);
+  let originHost: string | null = null;
+  if (origin) { try { originHost = new URL(origin).host; } catch { /* Origin mal formado: se rechaza abajo */ } }
+  if (origin && (originHost === null || !hosts.includes(originHost))) {
     return NextResponse.json({ code: "FORBIDDEN", title: "Origen no permitido" }, { status: 403 });
   }
   if (requireJson && !req.headers.get("content-type")?.includes("application/json")) {

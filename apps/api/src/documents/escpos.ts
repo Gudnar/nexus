@@ -76,6 +76,11 @@ export function layoutText(d: DocData, c: DocumentConfig, w: number): Row[] {
   rule();
   for (const h of d.highlights ?? []) { add(pair(h.label, h.value, w), { bold: true }); }
   if (d.highlights?.length) rule();
+  for (const s of d.sections ?? []) {
+    add(s.title.slice(0, w), { bold: true });
+    for (const r of s.rows) add(pair(r.label, r.value, w), { bold: r.strong });
+    rule();
+  }
   for (const l of d.lines) {
     for (const t of wrap(l.name, w)) add(t);
     const detail = `${l.qty} ${l.unit}${c.show.unitPrice ? ` x ${l.price}` : ""}${c.show.discount && Number(l.discountPct) > 0 ? ` -${l.discountPct}%` : ""}`;

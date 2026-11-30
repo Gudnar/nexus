@@ -22,6 +22,8 @@ export interface DocData {
   signLines?: string[];
   /** Datos destacados (en grande) debajo del título, p. ej. el monto a depositar. */
   highlights?: { label: string; value: string }[];
+  /** Bloques con título y filas «concepto … importe» (p. ej. el resumen de la caja diaria). */
+  sections?: { title: string; rows: { label: string; value: string; strong?: boolean }[] }[];
 }
 
 export const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -68,11 +70,13 @@ export function renderDocument(d: DocData, c: DocumentConfig): string {
   const payments = show.payments && d.payments.length ? `<div class="sec">${d.payments.map((t) => `<div class="row"><span>${esc(t.label)}</span><span>${esc(t.value)}</span></div>`).join("")}</div>` : "";
 
   const highlights = (d.highlights ?? []).map((h) => `<div class="hl"><span class="muted">${esc(h.label)}</span><b>${esc(h.value)}</b></div>`).join("");
+  const sections = (d.sections ?? []).map((s) => `<div class="sec"><div class="title">${esc(s.title)}</div>${s.rows.map((r) => `<div class="row${r.strong ? " strong" : ""}"><span>${esc(r.label)}</span><span>${esc(r.value)}</span></div>`).join("")}</div>`).join("");
   const sign = (d.signLines ?? []).map((l) => `<div class="sign"><div class="line"></div>${esc(l)}</div>`).join("");
   const body = `<section class="doc">
 <header>${header}</header>
 <div class="sec"><div class="title">${esc(d.title)} ${esc(d.code)}</div>${meta}</div>
 ${highlights ? `<div class="sec">${highlights}</div>` : ""}
+${sections}
 ${d.lines.length ? `<div class="sec">${lines}</div>` : ""}
 ${totals ? `<div class="sec totals">${totals}</div>` : ""}
 ${payments}

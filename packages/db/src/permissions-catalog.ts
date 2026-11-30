@@ -66,6 +66,21 @@ export const PERMISSION_CODES = [
   "purchases.manage",
   "purchases.receive",
   "purchases.pay",
+  // Ingresos y gastos operativos (fuera de ventas y compras de mercadería)
+  "finance.entries.read",
+  "finance.entries.create",
+  "finance.entries.reverse",
+  "finance.categories.manage",
+  // Utilidades mensuales
+  "finance.results.read",
+  "finance.results.close",
+  "finance.results.reopen",
+  // Fondo de utilidades: compras de capital y retiros
+  "finance.fund.read",
+  "finance.fund.reverse",
+  "finance.capital.create",
+  "finance.capital.override",
+  "finance.withdrawals.create",
   // Reportes
   "reports.financial.read",
   "reports.export",
@@ -99,6 +114,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
       "customers.read", "customers.manage", "sales.collect", "sales.collect_pending", "sales.return", "sales.override_price", "sales.read", "sales.create", "sales.update_draft", "sales.confirm", "sales.execute_void", "sales.approve_void", "sales.apply_discount",
       "approvals.read", "approvals.decide", "cash.read", "cash.manage", "cash.open_session", "cash.close_session", "cash.reopen_session", "cash.approve_difference", "inventory.read", "inventory.manage", "inventory.adjust.request", "inventory.adjust.approve", "inventory.transfer", "inventory.reserve", "purchases.read", "purchases.manage", "purchases.receive", "purchases.pay",
       "reports.financial.read", "reports.export",
+      "finance.entries.read", "finance.entries.create", "finance.entries.reverse", "finance.categories.manage", "finance.results.read", "finance.results.close", "finance.fund.read", "finance.capital.create",
     ],
   },
   {
@@ -109,12 +125,12 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
   {
     code: "cashier",
     name: "Cajero",
-    permissions: ["catalog.read", "pricing.read", "taxes.read", "customers.read", "sales.read", "sales.create", "sales.confirm", "sales.collect", "sales.collect_pending", "cash.read", "cash.open_session", "cash.close_session", "approvals.read", "customers.manage"],
+    permissions: ["catalog.read", "pricing.read", "taxes.read", "customers.read", "sales.read", "sales.create", "sales.confirm", "sales.collect", "sales.collect_pending", "cash.read", "cash.open_session", "cash.close_session", "approvals.read", "customers.manage", "finance.entries.read", "finance.entries.create"],
   },
   {
     code: "auditor",
     name: "Auditor",
-    permissions: ["audit.read", "catalog.read", "pricing.read", "taxes.read", "customers.read", "sales.read", "inventory.read", "purchases.read", "reports.financial.read"],
+    permissions: ["audit.read", "catalog.read", "pricing.read", "taxes.read", "customers.read", "sales.read", "inventory.read", "purchases.read", "reports.financial.read", "finance.entries.read", "finance.results.read", "finance.fund.read"],
   },
 ];
 

@@ -170,8 +170,13 @@ export async function addMember(owner: Db, input: AddMemberInput): Promise<{ use
  *  - crea las unidades de medida por defecto si la empresa no tiene ninguna.
  */
 export async function syncTenantDefaults(owner: Db): Promise<{ tenants: number; adminGrants: number; unitsCreated: number }> {
+  const known = new Set((await owner.permission.findMany({ select: { code: true } })).map((p) => p.code));
   await syncPermissionCatalog(owner);
-  const permissions = await owner.permission.findMany({ select: { id: true } });
+  const permissions = await owner.permission.findMany({ select: { id: true, code: true } });
+  // Un permiso que aparece por primera vez en el catálogo se concede, solo esa vez, a los roles de plantilla que lo incluyen
+  // (Gerente, Cajero…). Después cada empresa decide: lo que quite a mano no se vuelve a poner.
+  const fresh = permissions.filter((p) => !known.has(p.code));
+  const templateGrants = ROLE_TEMPLATES.filter((r) => r.code !== "admin").map((r) => ({ role: r.code, ids: fresh.filter((p) => (r.permissions as readonly string[]).includes(p.code)).map((p) => p.id) })).filter((g) => g.ids.length);
   const tenants = await owner.tenant.findMany({ select: { id: true } });
   let adminGrants = 0;
   let unitsCreated = 0;
@@ -184,6 +189,10 @@ export async function syncTenantDefaults(owner: Db): Promise<{ tenants: number; 
           skipDuplicates: true,
         });
         adminGrants += res.count;
+      }
+      for (const g of templateGrants) {
+        const role = await tx.role.findUnique({ where: { tenantId_code: { tenantId: t.id, code: g.role } }, select: { id: true } });
+        if (role) await tx.rolePermission.createMany({ data: g.ids.map((permissionId) => ({ tenantId: t.id, roleId: role.id, permissionId })), skipDuplicates: true });
       }
       if ((await tx.unitOfMeasure.count()) === 0) {
         await tx.unitOfMeasure.createMany({ data: DEFAULT_UNITS.map((u) => ({ id: uuidv7(), tenantId: t.id, ...u })) });

@@ -60,9 +60,13 @@ export const NAV: NavGroup[] = [
     id: "finance", label: "Finanzas", icon: "wallet",
     items: [
       { id: "cash", label: "Cajas y turnos", icon: "wallet", route: "/cajas", permission: "cash.read", ready: true },
-      { id: "payments", label: "Pagos", icon: "credit-card", route: "/pagos", permission: "reports.financial.read" },
-      { id: "closings", label: "Cierres y arqueos", icon: "clipboard-check", route: "/cierres", permission: "cash.close_session" },
-      { id: "reports", label: "Reportes", icon: "chart-no-axes-combined", route: "/reportes", permission: "reports.financial.read" },
+      { id: "daily-cash", label: "Caja diaria", icon: "receipt", route: "/finanzas/caja-diaria", permission: "cash.read", ready: true },
+      { id: "results", label: "Utilidades", icon: "chart-no-axes-combined", route: "/finanzas/utilidades", permission: "finance.results.read", ready: true },
+      { id: "fund", label: "Fondo de utilidades", icon: "hand-coins", route: "/finanzas/fondo", permission: "finance.fund.read", ready: true },
+      { id: "entries", label: "Ingresos y gastos", icon: "hand-coins", route: "/finanzas/movimientos", permission: "finance.entries.read", ready: true },
+      { id: "payments", label: "Pagos", icon: "credit-card", route: "/pagos", permission: "reports.financial.read", ready: true },
+      { id: "closings", label: "Cierres y arqueos", icon: "clipboard-check", route: "/cierres", permission: "cash.read", ready: true },
+      { id: "reports", label: "Reportes", icon: "chart-no-axes-combined", route: "/reportes", permission: "reports.financial.read", ready: true },
     ],
   },
   {

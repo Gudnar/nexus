@@ -890,6 +890,8 @@ export type SupplierHistoryEntry = z.infer<typeof SupplierHistoryEntry>;
 export const DepositVoucherParams = z.object({
   amount: z.coerce.number().positive().max(1_000_000_000).optional(),
   concept: z.string().trim().max(120).optional(),
+  /** Día de la caja diaria (AAAA-MM-DD); por defecto, hoy. */
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
 export type DepositVoucherParams = z.infer<typeof DepositVoucherParams>;
 
@@ -1353,7 +1355,7 @@ export type SupplierPaymentView = z.infer<typeof SupplierPaymentView>;
 // ───────────── Aprobaciones (Fase 7) ─────────────
 
 /** Tipos de evento que pueden pasar por aprobación. Los que tienen acción asociada se ejecutan al aprobar. */
-export const APPROVAL_EVENTS = ["SALE_VOID", "SALE_DISCOUNT", "SALE_RETURN", "INVENTORY_ADJUSTMENT", "CASH_DIFFERENCE", "CASH_REOPEN", "PURCHASE_HIGH"] as const;
+export const APPROVAL_EVENTS = ["SALE_VOID", "SALE_DISCOUNT", "SALE_RETURN", "INVENTORY_ADJUSTMENT", "CASH_DIFFERENCE", "CASH_REOPEN", "PURCHASE_HIGH", "FINANCE_EXPENSE_HIGH"] as const;
 export const ApprovalEventType = z.enum(APPROVAL_EVENTS);
 export type ApprovalEventType = z.infer<typeof ApprovalEventType>;
 export const ApprovalStatusSchema = z.enum(["PENDING", "APPROVED", "REJECTED", "CANCELLED", "EXECUTED"]);
@@ -1432,7 +1434,7 @@ export type NotificationView = z.infer<typeof NotificationView>;
 
 // ───────────── Documentos e impresión (Fase 7c) ─────────────
 
-export const DOCUMENT_TYPES = ["SALE_RECEIPT", "QUOTE", "PURCHASE_ORDER", "SUPPLIER_DEPOSIT"] as const;
+export const DOCUMENT_TYPES = ["SALE_RECEIPT", "QUOTE", "PURCHASE_ORDER", "SUPPLIER_DEPOSIT", "FINANCE_VOUCHER", "CASH_DAILY", "CASH_CLOSING"] as const;
 export const DocumentType = z.enum(DOCUMENT_TYPES);
 export type DocumentType = z.infer<typeof DocumentType>;
 export const DocPaper = z.enum(["THERMAL_58", "THERMAL_80", "LETTER", "LEGAL"]);
@@ -1521,8 +1523,19 @@ export type TextPrintResult = z.infer<typeof TextPrintResult>;
 export const TenantStatusSchema = z.enum(["TRIAL", "ACTIVE", "SUSPENDED", "CANCELLED"]);
 export type TenantStatusValue = z.infer<typeof TenantStatusSchema>;
 
-export const PlatformPlanView = z.object({ code: z.string(), name: z.string(), limits: z.record(z.string(), z.number()) });
+/** Plan comercial: nombre y topes. Sin tope (null o ausente) = ilimitado. */
+export const PlatformPlanView = z.object({ code: z.string(), name: z.string(), limits: z.record(z.string(), z.number()), tenants: z.number().int().optional() });
 export type PlatformPlanView = z.infer<typeof PlatformPlanView>;
+const PlanCap = z.number().int().min(1, "El tope debe ser al menos 1.").max(100_000).nullable();
+export const PlatformPlanInput = z.object({
+  code: z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9_-]{1,29}$/, "El código usa 2 a 30 letras minúsculas, números, guion o guion bajo."),
+  name: z.string().trim().min(2).max(60),
+  maxUsers: PlanCap.default(null), maxBranches: PlanCap.default(null),
+});
+export type PlatformPlanInput = z.infer<typeof PlatformPlanInput>;
+export const PlatformPlanPatch = z.object({ name: z.string().trim().min(2).max(60).optional(), maxUsers: PlanCap.optional(), maxBranches: PlanCap.optional() })
+  .refine((v) => v.name !== undefined || v.maxUsers !== undefined || v.maxBranches !== undefined, "Indica qué cambiar.");
+export type PlatformPlanPatch = z.infer<typeof PlatformPlanPatch>;
 
 export const PlatformTenantView = z.object({
   id: Uuid, slug: z.string(), legalName: z.string(), taxId: z.string().nullable(), status: TenantStatusSchema,
@@ -1762,3 +1775,267 @@ export const PosProductRow = z.object({
   }).nullable(),
 });
 export type PosProductRow = z.infer<typeof PosProductRow>;
+
+// ───────────── Ingresos y gastos operativos ─────────────
+
+export const FinanceKind = z.enum(["INCOME", "EXPENSE"]);
+export type FinanceKind = z.infer<typeof FinanceKind>;
+const FinanceDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha inválida (AAAA-MM-DD)");
+export const FinanceCategoryView = z.object({ id: Uuid, kind: FinanceKind, code: z.string(), name: z.string(), isSystem: z.boolean(), status: z.enum(["ACTIVE", "INACTIVE"]) });
+export type FinanceCategoryView = z.infer<typeof FinanceCategoryView>;
+export const FinanceCategoryInput = z.object({ kind: FinanceKind, name: z.string().trim().min(2).max(60) });
+export type FinanceCategoryInput = z.infer<typeof FinanceCategoryInput>;
+export const FinanceCategoryPatch = z.object({ name: z.string().trim().min(2).max(60).optional(), status: z.enum(["ACTIVE", "INACTIVE"]).optional() })
+  .refine((v) => v.name !== undefined || v.status !== undefined, "Indica qué cambiar.");
+export type FinanceCategoryPatch = z.infer<typeof FinanceCategoryPatch>;
+export const FinanceEntryInput = z.object({
+  branchId: Uuid,
+  kind: FinanceKind,
+  categoryId: Uuid,
+  amount: z.number().positive().max(1_000_000_000),
+  method: PaymentMethod.default("CASH"),
+  /** Fecha del hecho. Un movimiento en efectivo siempre es de hoy (entra al turno abierto). */
+  occurredOn: FinanceDate.optional(),
+  counterparty: z.string().trim().max(120).nullable().optional(),
+  receiptNo: z.string().trim().max(60).nullable().optional(),
+  description: z.string().trim().min(3).max(300),
+  /** Turno de caja donde asentarlo (por defecto, el abierto de quien lo registra en esa sucursal). */
+  cashSessionId: Uuid.optional(),
+});
+export type FinanceEntryInput = z.infer<typeof FinanceEntryInput>;
+export const FinanceEntryReverseInput = z.object({ reason: z.string().trim().min(3).max(300), cashSessionId: Uuid.optional() });
+export type FinanceEntryReverseInput = z.infer<typeof FinanceEntryReverseInput>;
+export const FinancePostInput = z.object({ cashSessionId: Uuid.optional() });
+export type FinancePostInput = z.infer<typeof FinancePostInput>;
+export const FinanceEntryQuery = z.object({
+  from: FinanceDate.optional(), to: FinanceDate.optional(), branchId: Uuid.optional(), kind: FinanceKind.optional(), categoryId: Uuid.optional(),
+  status: z.enum(["POSTED", "PENDING_APPROVAL", "CANCELLED"]).optional(), q: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).max(10000).default(1), pageSize: z.coerce.number().int().min(1).max(100).default(30),
+});
+export type FinanceEntryQuery = z.infer<typeof FinanceEntryQuery>;
+export const FinanceEntryView = z.object({
+  id: Uuid, code: z.string(), kind: FinanceKind,
+  branch: z.object({ id: Uuid, code: z.string(), name: z.string() }),
+  category: z.object({ id: Uuid, name: z.string() }),
+  occurredOn: z.string(),
+  /** Con signo: un reverso es negativo. */
+  amount: z.string(), method: PaymentMethod,
+  counterparty: z.string().nullable(), receiptNo: z.string().nullable(), description: z.string(),
+  status: z.enum(["POSTED", "PENDING_APPROVAL", "CANCELLED"]),
+  cashSession: z.object({ id: Uuid, code: z.string(), registerName: z.string() }).nullable(),
+  reversalOfId: Uuid.nullable(), reversedById: Uuid.nullable(),
+  createdBy: z.string(), createdById: Uuid, createdAt: z.string(),
+  approval: z.object({ id: Uuid, code: z.string(), status: z.string() }).nullable(),
+});
+export type FinanceEntryView = z.infer<typeof FinanceEntryView>;
+export const FinanceEntryList = z.object({
+  items: z.array(FinanceEntryView), total: z.number().int(), page: z.number().int(), pageSize: z.number().int(),
+  /** Sobre lo registrado y filtrado (los reversos ya restan). */
+  totals: z.object({ income: z.string(), expense: z.string(), net: z.string() }),
+});
+export type FinanceEntryList = z.infer<typeof FinanceEntryList>;
+
+// ───────────── Caja diaria ─────────────
+
+export const DailyCashQuery = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha inválida (AAAA-MM-DD)").optional(), branchId: Uuid.optional() });
+export type DailyCashQuery = z.infer<typeof DailyCashQuery>;
+const CategoryAmount = z.object({ name: z.string(), amount: z.string() });
+export const DailyCashBranch = z.object({
+  branch: z.object({ id: Uuid, code: z.string(), name: z.string() }),
+  sessions: z.array(z.object({ id: Uuid, code: z.string(), registerName: z.string(), responsible: z.string(), status: z.enum(["OPEN", "CLOSING", "CLOSED"]), openedAt: z.string(), closedAt: z.string().nullable() })),
+  /** Efectivo: fondo inicial, cobros de ventas, otros ingresos y gastos (por categoría), retiros, pagos a proveedores, reintegros y traspasos del día. */
+  opening: z.string(), cashSales: z.string(),
+  otherIncome: z.object({ total: z.string(), byCategory: z.array(CategoryAmount) }),
+  expenses: z.object({ total: z.string(), byCategory: z.array(CategoryAmount) }),
+  withdrawals: z.string(), capitalPurchases: z.string(), supplierPayments: z.string(), refunds: z.string(), transfersNet: z.string(), adjustments: z.string(),
+  /** Fondo + todos los movimientos en efectivo del día. */
+  cashTotal: z.string(),
+  otherMethods: z.array(z.object({ method: PaymentMethod, income: z.string(), outflow: z.string() })),
+});
+export type DailyCashBranch = z.infer<typeof DailyCashBranch>;
+export const DailyCashReport = z.object({ date: z.string(), branches: z.array(DailyCashBranch) });
+export type DailyCashReport = z.infer<typeof DailyCashReport>;
+
+// ───────────── Utilidades mensuales ─────────────
+
+export const MonthPeriodSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Mes inválido (AAAA-MM)");
+const ResultCategoryAmount = z.object({ name: z.string(), amount: z.string() });
+/**
+ * Cifras de un mes (de una sucursal o de toda la empresa). Utilidad de gestión, no fiscal:
+ * ingresos netos (ventas sin impuestos − devoluciones − anulaciones de meses anteriores) − costo de lo vendido = utilidad bruta;
+ * + otros ingresos − gastos operativos = utilidad neta. Las compras de mercadería, los pagos a proveedores y los retiros no entran.
+ */
+export const ResultFigures = z.object({
+  salesNet: z.string(), voids: z.string(), returns: z.string(), revenue: z.string(), cogs: z.string(), gross: z.string(),
+  otherIncome: z.object({ total: z.string(), byCategory: z.array(ResultCategoryAmount) }),
+  expenses: z.object({ total: z.string(), byCategory: z.array(ResultCategoryAmount) }),
+  net: z.string(), salesCount: z.number().int(),
+});
+export type ResultFigures = z.infer<typeof ResultFigures>;
+export const MonthResultView = z.object({
+  period: z.string(),
+  status: z.enum(["OPEN", "CLOSED"]),
+  /** Número de la foto vigente (0 = nunca cerrado). */
+  version: z.number().int(),
+  /** SNAPSHOT = cifras congeladas al cerrar; LIVE = calculadas ahora. */
+  source: z.enum(["LIVE", "SNAPSHOT"]),
+  /** El mes ya terminó (se puede cerrar). */
+  ended: z.boolean(),
+  reopenedCount: z.number().int(),
+  closedAt: z.string().nullable(), closedBy: z.string().nullable(),
+  company: ResultFigures,
+  branches: z.array(z.object({ branch: z.object({ id: Uuid, code: z.string(), name: z.string() }), figures: ResultFigures })),
+});
+export type MonthResultView = z.infer<typeof MonthResultView>;
+export const MonthResultsQuery = z.object({ from: MonthPeriodSchema.optional(), to: MonthPeriodSchema.optional() });
+export type MonthResultsQuery = z.infer<typeof MonthResultsQuery>;
+export const MonthCloseInput = z.object({ note: z.string().trim().max(300).nullable().optional() });
+export type MonthCloseInput = z.infer<typeof MonthCloseInput>;
+export const MonthReopenInput = z.object({ reason: z.string().trim().min(3).max(300) });
+export type MonthReopenInput = z.infer<typeof MonthReopenInput>;
+
+// ───────────── Fondo de utilidades: compras de capital y retiros ─────────────
+
+export const FUND_USE_KINDS = ["CAPITAL_PURCHASE", "OWNER_WITHDRAWAL"] as const;
+export const FundUseKindSchema = z.enum(FUND_USE_KINDS);
+export type FundUseKind = z.infer<typeof FundUseKindSchema>;
+export const AssetKindSchema = z.enum(["MACHINE", "EQUIPMENT", "VEHICLE", "FURNITURE", "OTHER"]);
+export type AssetKind = z.infer<typeof AssetKindSchema>;
+
+/** Utilidad de un mes cerrado y cuánto de ella ya se usó. Solo las utilidades positivas forman el fondo. */
+export const FundMonth = z.object({ period: z.string(), netProfit: z.string(), profit: z.string(), allocated: z.string(), available: z.string(), closedAt: z.string().nullable() });
+export type FundMonth = z.infer<typeof FundMonth>;
+export const FundSummary = z.object({
+  months: z.array(FundMonth),
+  totals: z.object({ profit: z.string(), allocated: z.string(), available: z.string() }),
+  /** Compras de capital que se pagaron sin cargo a utilidades (con permiso de excepción), ya netas de reversos. */
+  unfunded: z.string(),
+});
+export type FundSummary = z.infer<typeof FundSummary>;
+
+const AllocationInput = z.object({ period: MonthPeriodSchema, amount: z.number().positive().max(1_000_000_000) });
+const FundSpendBase = {
+  branchId: Uuid,
+  amount: z.number().positive().max(1_000_000_000),
+  method: PaymentMethod.default("CASH"),
+  /** Fecha del hecho; un pago en efectivo siempre es de hoy. */
+  occurredOn: FinanceDate.optional(),
+  receiptNo: z.string().trim().max(60).nullable().optional(),
+  notes: z.string().trim().max(300).nullable().optional(),
+  cashSessionId: Uuid.optional(),
+  /** De qué meses cerrados sale. Si se omite, del más antiguo con saldo al más reciente. */
+  allocations: z.array(AllocationInput).max(36).optional(),
+};
+export const CapitalPurchaseInput = z.object({
+  ...FundSpendBase,
+  title: z.string().trim().min(3).max(120),
+  assetKind: AssetKindSchema,
+  supplierId: Uuid.nullable().optional(),
+  /** Si el fondo no alcanza, quien tiene el permiso de excepción puede cargar el resto fuera de utilidades, con motivo. */
+  override: z.object({ reason: z.string().trim().min(5).max(300) }).optional(),
+});
+export type CapitalPurchaseInput = z.infer<typeof CapitalPurchaseInput>;
+export const WithdrawalInput = z.object({ ...FundSpendBase, title: z.string().trim().min(3).max(120) });
+export type WithdrawalInput = z.infer<typeof WithdrawalInput>;
+export const FundReverseInput = z.object({ reason: z.string().trim().min(3).max(300), cashSessionId: Uuid.optional() });
+export type FundReverseInput = z.infer<typeof FundReverseInput>;
+export const FundUseQuery = z.object({
+  kind: FundUseKindSchema.optional(), from: FinanceDate.optional(), to: FinanceDate.optional(), q: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).max(10000).default(1), pageSize: z.coerce.number().int().min(1).max(100).default(30),
+});
+export type FundUseQuery = z.infer<typeof FundUseQuery>;
+export const FundUseView = z.object({
+  id: Uuid, code: z.string(), kind: FundUseKindSchema,
+  branch: z.object({ id: Uuid, code: z.string(), name: z.string() }),
+  title: z.string(), assetKind: AssetKindSchema.nullable(), supplier: z.object({ id: Uuid, name: z.string() }).nullable(),
+  /** Con signo: un reverso es negativo. */
+  amount: z.string(), method: PaymentMethod, occurredOn: z.string(),
+  receiptNo: z.string().nullable(), notes: z.string().nullable(), unfundedAmount: z.string(), overrideReason: z.string().nullable(),
+  allocations: z.array(z.object({ period: z.string(), amount: z.string() })),
+  cashSession: z.object({ id: Uuid, code: z.string(), registerName: z.string() }).nullable(),
+  reversalOfId: Uuid.nullable(), reversedById: Uuid.nullable(), createdBy: z.string(), createdAt: z.string(),
+});
+export type FundUseView = z.infer<typeof FundUseView>;
+export const FundUseList = z.object({
+  items: z.array(FundUseView), total: z.number().int(), page: z.number().int(), pageSize: z.number().int(),
+  totals: z.object({ capital: z.string(), withdrawals: z.string() }),
+});
+export type FundUseList = z.infer<typeof FundUseList>;
+
+// ───────────── Cierres y arqueos (historial y control) ─────────────
+
+const Page = { page: z.coerce.number().int().min(1).max(10000).default(1), pageSize: z.coerce.number().int().min(1).max(100).default(30) };
+const Branch3 = z.object({ id: Uuid, code: z.string(), name: z.string() });
+export const CashClosingQuery = z.object({
+  from: FinanceDate.optional(), to: FinanceDate.optional(), branchId: Uuid.optional(), registerId: Uuid.optional(),
+  status: z.enum(["OPEN", "CLOSING", "CLOSED"]).optional(),
+  /** Solo turnos con diferencia entre lo esperado y lo contado. */
+  onlyDifferences: z.enum(["true", "false"]).optional(),
+  ...Page,
+});
+export type CashClosingQuery = z.infer<typeof CashClosingQuery>;
+export const CashClosingRow = z.object({
+  sessionId: Uuid, code: z.string(), branch: Branch3, register: z.object({ code: z.string(), name: z.string() }), responsible: z.string(),
+  status: z.enum(["OPEN", "CLOSING", "CLOSED"]), openedAt: z.string(), closedAt: z.string().nullable(),
+  expectedCash: z.string().nullable(), countedCash: z.string().nullable(), difference: z.string().nullable(),
+  differenceStatus: z.enum(["NONE", "PENDING", "APPROVED", "REJECTED"]), justification: z.string().nullable(), decisionNote: z.string().nullable(),
+  closedBy: z.string().nullable(), versions: z.number().int(), reopenedCount: z.number().int(),
+});
+export type CashClosingRow = z.infer<typeof CashClosingRow>;
+export const CashClosingList = z.object({
+  items: z.array(CashClosingRow), total: z.number().int(), page: z.number().int(), pageSize: z.number().int(),
+  totals: z.object({ sessions: z.number().int(), withDifference: z.number().int(), surplus: z.string(), shortage: z.string(), pending: z.number().int() }),
+});
+export type CashClosingList = z.infer<typeof CashClosingList>;
+export const CashCountQuery = z.object({ from: FinanceDate.optional(), to: FinanceDate.optional(), branchId: Uuid.optional(), registerId: Uuid.optional(), ...Page });
+export type CashCountQuery = z.infer<typeof CashCountQuery>;
+export const CashCountRow = z.object({
+  id: Uuid, at: z.string(), sessionId: Uuid, sessionCode: z.string(), branch: Branch3, registerName: z.string(), counter: z.string(),
+  expectedCash: z.string(), countedCash: z.string(), difference: z.string(), note: z.string().nullable(), isClosing: z.boolean(),
+});
+export type CashCountRow = z.infer<typeof CashCountRow>;
+export const CashCountList = z.object({ items: z.array(CashCountRow), total: z.number().int(), page: z.number().int(), pageSize: z.number().int() });
+export type CashCountList = z.infer<typeof CashCountList>;
+
+// ───────────── Pagos: registro unificado de cobros, pagos y reintegros ─────────────
+
+export const PaymentLedgerKind = z.enum(["SALE_PAYMENT", "SUPPLIER_PAYMENT", "REFUND"]);
+export type PaymentLedgerKind = z.infer<typeof PaymentLedgerKind>;
+export const PaymentLedgerQuery = z.object({
+  from: FinanceDate.optional(), to: FinanceDate.optional(), branchId: Uuid.optional(), method: PaymentMethod.optional(), kind: PaymentLedgerKind.optional(),
+  q: z.string().trim().max(100).optional(), ...Page,
+});
+export type PaymentLedgerQuery = z.infer<typeof PaymentLedgerQuery>;
+export const PaymentLedgerRow = z.object({
+  kind: PaymentLedgerKind, id: Uuid, at: z.string(), branch: z.object({ id: Uuid, name: z.string() }).nullable(), method: PaymentMethod, amount: z.string(),
+  direction: z.enum(["IN", "OUT"]), document: z.string().nullable(), party: z.string().nullable(), reference: z.string().nullable(), register: z.string().nullable(),
+});
+export type PaymentLedgerRow = z.infer<typeof PaymentLedgerRow>;
+export const PaymentLedgerList = z.object({
+  items: z.array(PaymentLedgerRow), total: z.number().int(), page: z.number().int(), pageSize: z.number().int(),
+  totals: z.object({ in: z.string(), out: z.string(), net: z.string(), byMethod: z.array(z.object({ method: PaymentMethod, in: z.string(), out: z.string() })) }),
+});
+export type PaymentLedgerList = z.infer<typeof PaymentLedgerList>;
+
+// ───────────── Reportes ─────────────
+
+export const SalesReportQuery = z.object({
+  from: FinanceDate.optional(), to: FinanceDate.optional(), branchId: Uuid.optional(),
+  groupBy: z.enum(["day", "month", "branch", "seller", "product", "method"]).default("day"),
+});
+export type SalesReportQuery = z.infer<typeof SalesReportQuery>;
+export const SalesReportRow = z.object({ key: z.string(), label: z.string(), count: z.number().int(), qty: z.string().nullable(), net: z.string(), tax: z.string(), total: z.string(), discount: z.string(), cost: z.string(), gross: z.string() });
+export type SalesReportRow = z.infer<typeof SalesReportRow>;
+export const SalesReport = z.object({
+  from: z.string(), to: z.string(), groupBy: z.string(), rows: z.array(SalesReportRow),
+  totals: z.object({ count: z.number().int(), net: z.string(), tax: z.string(), total: z.string(), discount: z.string(), cost: z.string(), gross: z.string(), returnsNet: z.string(), returnsCost: z.string() }),
+});
+export type SalesReport = z.infer<typeof SalesReport>;
+
+export const CashflowQuery = z.object({ from: FinanceDate.optional(), to: FinanceDate.optional(), branchId: Uuid.optional(), groupBy: z.enum(["day", "month"]).default("day"), method: PaymentMethod.optional() });
+export type CashflowQuery = z.infer<typeof CashflowQuery>;
+const FlowFigures = { sales: z.string(), income: z.string(), expenses: z.string(), capital: z.string(), withdrawals: z.string(), suppliers: z.string(), refunds: z.string(), reversals: z.string(), inflow: z.string(), outflow: z.string(), net: z.string() };
+export const CashflowRow = z.object({ period: z.string(), ...FlowFigures });
+export type CashflowRow = z.infer<typeof CashflowRow>;
+export const CashflowReport = z.object({ from: z.string(), to: z.string(), groupBy: z.string(), rows: z.array(CashflowRow), totals: z.object(FlowFigures) });
+export type CashflowReport = z.infer<typeof CashflowReport>;

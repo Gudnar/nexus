@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { DocumentConfig } from "@erp/contracts";
 import { createDb, withTenant } from "@erp/db";
+import { layoutText } from "../src/documents/escpos";
 import { renderDocument, esc } from "../src/documents/render-document";
 import { call, owner, setup, teardown, tokenFor, world } from "./support";
 
@@ -70,7 +71,7 @@ describe("plantillas", () => {
   it("sin personalizar hay una por tipo con valores razonables", async () => {
     const r = await api(cashier, "GET", "/documents/templates");
     assert.equal(r.status, 200);
-    assert.deepEqual(r.json.map((t: any) => [t.docType, t.customized, t.version, t.config.paper]), [["SALE_RECEIPT", false, 0, "THERMAL_80"], ["QUOTE", false, 0, "LETTER"], ["PURCHASE_ORDER", false, 0, "LETTER"], ["SUPPLIER_DEPOSIT", false, 0, "THERMAL_80"]]);
+    assert.deepEqual(r.json.map((t: any) => [t.docType, t.customized, t.version, t.config.paper]), [["SALE_RECEIPT", false, 0, "THERMAL_80"], ["QUOTE", false, 0, "LETTER"], ["PURCHASE_ORDER", false, 0, "LETTER"], ["SUPPLIER_DEPOSIT", false, 0, "THERMAL_80"], ["FINANCE_VOUCHER", false, 0, "THERMAL_80"], ["CASH_DAILY", false, 0, "THERMAL_80"], ["CASH_CLOSING", false, 0, "THERMAL_80"]]);
   });
   it("solo quien administra documentos las cambia", async () => {
     assert.equal((await api(cashier, "PUT", "/documents/templates/SALE_RECEIPT", cfg())).status, 403);
@@ -192,5 +193,42 @@ describe("datos de la sucursal y de la caja en el recibo", () => {
     const sale = await confirmedSale(1);
     const h: string = (await render(admin, "SALE_RECEIPT", sale.id)).json.html;
     assert.ok(h.includes("Calle Comercio 55") && h.includes("2-998877") && h.includes("sucursal1@empresa.com") && h.includes("Caja: Caja Uno"));
+  });
+});
+
+describe("comprobante de ingreso o gasto y caja diaria", () => {
+  let entryId: string;
+  it("el comprobante de gasto trae categoría, comercio, caja, firmas y los datos de la sucursal", async () => {
+    const cats = (await api(admin, "GET", "/finance/categories")).json as { id: string; code: string }[];
+    const e = await api(admin, "POST", "/finance/entries", { branchId: world.a1, kind: "EXPENSE", categoryId: cats.find((c) => c.code === "FOOD")!.id, amount: 18.5, method: "CASH", description: "Almuerzo del personal", counterparty: "Restaurante Sol", receiptNo: "F-9" });
+    assert.equal(e.status, 201, JSON.stringify(e.json));
+    entryId = e.json.id;
+    const r = await render(admin, "FINANCE_VOUCHER", entryId);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const h: string = r.json.html;
+    for (const t of ["Comprobante de gasto", e.json.code, "Almuerzo del personal", "Restaurante Sol", "Pagado a", "18,50", "F-9", "Alimentación", "Caja: Caja Uno", "Calle Comercio 55", "Recibí conforme", "No es una factura"]) assert.ok(h.includes(t), t);
+    assert.equal(r.json.paper, "THERMAL_80");
+  });
+  it("el comprobante de un reverso lo dice y un movimiento pendiente no se imprime", async () => {
+    const rev = await api(admin, "POST", `/finance/entries/${entryId}/reverse`, { reason: "Error de digitación" });
+    assert.equal(rev.status, 200, JSON.stringify(rev.json));
+    const r = await render(admin, "FINANCE_VOUCHER", rev.json.id);
+    assert.ok(r.json.html.includes("Comprobante de reverso") && r.json.html.includes("Monto revertido") && r.json.html.includes("18,50"));
+    assert.equal((await render(admin, "FINANCE_VOUCHER", "00000000-0000-4000-8000-000000000001")).status, 404);
+    assert.equal((await render(adminB, "FINANCE_VOUCHER", entryId)).status, 404);
+  });
+  it("la caja diaria imprime el resumen del día de una sucursal", async () => {
+    const r = await render(admin, "CASH_DAILY", world.a1);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const h: string = r.json.html;
+    for (const t of ["Caja diaria", "Fondo inicial", "Alimentación", "EFECTIVO DEL DIA", "Calle Comercio 55", "Responsable de caja"]) assert.ok(h.includes(t), t);
+    assert.equal((await render(admin, "CASH_DAILY", "00000000-0000-4000-8000-000000000002")).status, 404);
+  });
+  it("el ticket de texto de la caja diaria cabe en el ancho de la impresora", async () => {
+    const cfg = DocumentConfig.parse({ paper: "THERMAL_80" });
+    const rows = layoutText({ title: "Caja diaria", code: "CD-1", date: "01/01/2026", company: { name: "Empresa", taxId: null }, branch: null, party: null, meta: [], lines: [], totals: [], taxes: [], payments: [], note: null, disclaimer: null, currency: "BOB",
+      sections: [{ title: "Efectivo", rows: [{ label: "Fondo inicial", value: "300,00" }, { label: "EFECTIVO DEL DIA", value: "353,00", strong: true }] }] }, cfg, 42);
+    assert.ok(rows.every((r: { text: string }) => r.text.length <= 42));
+    assert.ok(rows.some((r: { text: string }) => /Fondo inicial\s+300,00/.test(r.text)) && rows.some((r: { text: string; bold?: boolean }) => r.bold && r.text.includes("353,00")));
   });
 });

@@ -53,7 +53,7 @@ describe("flujos de aprobación", () => {
   it("todos los eventos existen y empiezan sin flujo activo", async () => {
     const r = await api(admin, "GET", "/approvals/workflows");
     assert.equal(r.status, 200);
-    assert.equal(r.json.length, 7);
+    assert.equal(r.json.length, 8);
     assert.ok(r.json.every((w: any) => w.enabled === false && w.config === null && w.version === 0));
     assert.equal(r.json.find((w: any) => w.eventType === "SALE_VOID").executable, true);
   });

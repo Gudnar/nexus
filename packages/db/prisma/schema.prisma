@@ -239,6 +239,12 @@ model Tenant {
   @@map("tenant")
   supplierBankAccounts SupplierBankAccount[]
   supplierHistory      SupplierHistory[]
+  financeCategories    FinanceCategory[]
+  financeEntries       FinanceEntry[]
+  monthPeriods         MonthPeriod[]
+  monthClosings        MonthClosing[]
+  fundUses             FundUse[]
+  fundAllocations      FundAllocation[]
 }
 
 model PlatformUser {
@@ -404,6 +410,8 @@ model Branch {
   priceLists            PriceList[]
   warehouses            Warehouse[]
   cashRegisters         CashRegister[]
+  financeEntries        FinanceEntry[]
+  fundUses              FundUse[]
   printerDevices        PrinterDevice[]
 
   @@unique([tenantId, id])
@@ -1300,6 +1308,7 @@ model Supplier {
   payables Payable[]
   payments SupplierPayment[]
   bankAccounts SupplierBankAccount[]
+  fundUses     FundUse[]
   history      SupplierHistory[]
 
   @@unique([tenantId, id])
@@ -2007,6 +2016,8 @@ model CashSession {
   payments     Payment[]
   supplierPayments SupplierPayment[]
   refunds      Refund[]
+  financeEntries FinanceEntry[]
+  fundUses       FundUse[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -2546,4 +2557,207 @@ model SupplierHistory {
   @@unique([tenantId, id])
   @@index([tenantId, supplierId, createdAt])
   @@map("supplier_history")
+}
+
+// ───────────── Ingresos y gastos operativos (fuera de ventas y de compras de mercadería) ─────────────
+
+enum FinanceKind {
+  INCOME
+  EXPENSE
+}
+
+enum FinanceEntryStatus {
+  POSTED
+  PENDING_APPROVAL
+  CANCELLED
+}
+
+/// Categoría de un ingreso o gasto operativo (Alimentación, Transporte…). Las precargadas (is_system) no se borran; se desactivan.
+model FinanceCategory {
+  id        String        @id @db.Uuid
+  tenantId  String        @map("tenant_id") @db.Uuid
+  kind      FinanceKind
+  code      String
+  name      String
+  isSystem  Boolean       @default(false) @map("is_system")
+  status    CatalogStatus @default(ACTIVE)
+  createdAt DateTime      @default(now()) @map("created_at")
+  updatedAt DateTime      @updatedAt @map("updated_at")
+
+  tenant  Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  entries FinanceEntry[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@map("finance_category")
+}
+
+/// Libro de ingresos y gastos operativos. Un asiento registrado no se edita ni se borra: se corrige con un reverso (importe negativo,
+/// ligado al original). Solo mientras espera aprobación puede cambiar de estado.
+model FinanceEntry {
+  id               String             @id @db.Uuid
+  tenantId         String             @map("tenant_id") @db.Uuid
+  branchId         String             @map("branch_id") @db.Uuid
+  code             String
+  kind             FinanceKind
+  categoryId       String             @map("category_id") @db.Uuid
+  occurredOn       DateTime           @map("occurred_on") @db.Date
+  /// Positivo; un reverso lleva el mismo importe en negativo.
+  amount           Decimal            @db.Decimal(18, 2)
+  method           PaymentMethod
+  counterparty     String?
+  receiptNo        String?            @map("receipt_no")
+  description      String
+  status           FinanceEntryStatus @default(POSTED)
+  /// Turno y movimiento de caja que lo asentó (solo efectivo en sucursales con caja).
+  cashSessionId    String?            @map("cash_session_id") @db.Uuid
+  cashMovementId   String?            @map("cash_movement_id") @db.Uuid
+  approvalRequestId String?           @map("approval_request_id") @db.Uuid
+  reversalOfId     String?            @map("reversal_of_id") @db.Uuid
+  createdById      String             @map("created_by_id") @db.Uuid
+  createdAt        DateTime           @default(now()) @map("created_at")
+  postedAt         DateTime?          @map("posted_at")
+
+  tenant      Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  branch      Branch          @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  category    FinanceCategory @relation(fields: [tenantId, categoryId], references: [tenantId, id], onDelete: Restrict)
+  cashSession CashSession?    @relation(fields: [tenantId, cashSessionId], references: [tenantId, id], onDelete: Restrict)
+  reversalOf  FinanceEntry?   @relation("EntryReversal", fields: [tenantId, reversalOfId], references: [tenantId, id], onDelete: Restrict)
+  reversals   FinanceEntry[]  @relation("EntryReversal")
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@index([tenantId, branchId, occurredOn])
+  @@index([tenantId, categoryId])
+  @@index([tenantId, reversalOfId])
+  @@map("finance_entry")
+}
+
+// ───────────── Utilidades mensuales ─────────────
+
+enum MonthStatus {
+  OPEN
+  CLOSED
+}
+
+/// Estado de un mes de resultados. Un mes cerrado tiene su foto de cifras en MonthClosing y no admite movimientos con fecha en él.
+model MonthPeriod {
+  id             String      @id @db.Uuid
+  tenantId       String      @map("tenant_id") @db.Uuid
+  /// AAAA-MM, en la zona horaria de la empresa.
+  period         String
+  status         MonthStatus @default(OPEN)
+  /// Versión de la foto vigente (sube cada vez que se reabre y se vuelve a cerrar).
+  currentVersion Int         @default(0) @map("current_version")
+  reopenedCount  Int         @default(0) @map("reopened_count")
+  closedAt       DateTime?   @map("closed_at")
+  closedById     String?     @map("closed_by_id") @db.Uuid
+  createdAt      DateTime    @default(now()) @map("created_at")
+  updatedAt      DateTime    @updatedAt @map("updated_at")
+
+  tenant   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  closings MonthClosing[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, period])
+  @@map("month_period")
+}
+
+/// Foto inmutable de las cifras de un mes al cerrarlo (una fila por versión). La utilidad neta alimenta el fondo de utilidades.
+model MonthClosing {
+  id         String   @id @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  periodId   String   @map("period_id") @db.Uuid
+  period     String
+  version    Int
+  /// Utilidad neta de toda la empresa al cerrar.
+  netProfit  Decimal  @map("net_profit") @db.Decimal(18, 2)
+  /// Cifras por sucursal (la de la empresa es su suma).
+  data       Json
+  note       String?
+  closedById String   @map("closed_by_id") @db.Uuid
+  closedAt   DateTime @default(now()) @map("closed_at")
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  periodRow  MonthPeriod @relation(fields: [tenantId, periodId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, period, version])
+  @@map("month_closing")
+}
+
+// ───────────── Fondo de utilidades: compras de capital y retiros ─────────────
+
+enum FundUseKind {
+  CAPITAL_PURCHASE
+  OWNER_WITHDRAWAL
+}
+
+enum AssetKind {
+  MACHINE
+  EQUIPMENT
+  VEHICLE
+  FURNITURE
+  OTHER
+}
+
+/// Uso de las utilidades ya cerradas: una compra de capital (máquina, equipo, vehículo…) o un retiro de los socios. Inmutable: se corrige con
+/// un reverso (importe negativo, ligado al original), que libera lo asignado a cada mes.
+model FundUse {
+  id             String        @id @db.Uuid
+  tenantId       String        @map("tenant_id") @db.Uuid
+  branchId       String        @map("branch_id") @db.Uuid
+  code           String
+  kind           FundUseKind
+  /// Qué se compró o a quién se le entregó.
+  title          String
+  assetKind      AssetKind?    @map("asset_kind")
+  supplierId     String?       @map("supplier_id") @db.Uuid
+  /// Positivo; un reverso lleva el mismo importe en negativo.
+  amount         Decimal       @db.Decimal(18, 2)
+  method         PaymentMethod
+  occurredOn     DateTime      @map("occurred_on") @db.Date
+  receiptNo      String?       @map("receipt_no")
+  notes          String?
+  /// Parte que no salió de utilidades (solo con el permiso de excepción y un motivo).
+  unfundedAmount Decimal       @default(0) @map("unfunded_amount") @db.Decimal(18, 2)
+  overrideReason String?       @map("override_reason")
+  cashSessionId  String?       @map("cash_session_id") @db.Uuid
+  cashMovementId String?       @map("cash_movement_id") @db.Uuid
+  reversalOfId   String?       @map("reversal_of_id") @db.Uuid
+  createdById    String        @map("created_by_id") @db.Uuid
+  createdAt      DateTime      @default(now()) @map("created_at")
+
+  tenant      Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  branch      Branch           @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  supplier    Supplier?        @relation(fields: [tenantId, supplierId], references: [tenantId, id], onDelete: Restrict)
+  cashSession CashSession?     @relation(fields: [tenantId, cashSessionId], references: [tenantId, id], onDelete: Restrict)
+  reversalOf  FundUse?         @relation("FundUseReversal", fields: [tenantId, reversalOfId], references: [tenantId, id], onDelete: Restrict)
+  reversals   FundUse[]        @relation("FundUseReversal")
+  allocations FundAllocation[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@index([tenantId, kind, occurredOn])
+  @@index([tenantId, reversalOfId])
+  @@map("fund_use")
+}
+
+/// De qué mes cerrado salió (o a cuál volvió, si es negativa) cada parte de un uso del fondo. Un mes nunca asigna más que su utilidad.
+model FundAllocation {
+  id        String   @id @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  useId     String   @map("use_id") @db.Uuid
+  /// AAAA-MM del mes cerrado.
+  period    String
+  amount    Decimal  @db.Decimal(18, 2)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  use    FundUse @relation(fields: [tenantId, useId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, period])
+  @@index([tenantId, useId])
+  @@map("fund_allocation")
 }

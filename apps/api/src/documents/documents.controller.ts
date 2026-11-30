@@ -23,7 +23,7 @@ export class DocumentsController {
   preview(@Ctx() ctx: RequestContext, @Param("docType") t: string, @Body(new ZodPipe(DocumentConfig)) b: DocumentConfig) { return this.documents.preview(ctx, t, b); }
 
   @Get("render/:docType/:id")
-  render(@Ctx() ctx: RequestContext, @Param("docType") t: string, @Param("id", uuid) id: string, @Query(new ZodPipe(RenderQuery)) q: z.infer<typeof RenderQuery>) { return this.documents.render(ctx, t, id, q.paper, { amount: q.amount, concept: q.concept }); }
+  render(@Ctx() ctx: RequestContext, @Param("docType") t: string, @Param("id", uuid) id: string, @Query(new ZodPipe(RenderQuery)) q: z.infer<typeof RenderQuery>) { return this.documents.render(ctx, t, id, q.paper, { amount: q.amount, concept: q.concept, date: q.date }); }
 
   @Get("printers")
   printers(@Ctx() ctx: RequestContext) { return this.documents.printers(ctx); }
@@ -36,7 +36,7 @@ export class DocumentsController {
   @Post("printers/:id/drawer") @HttpCode(200)
   drawer(@Ctx() ctx: RequestContext, @Param("id", uuid) id: string) { return this.documents.openDrawer(ctx, id); }
   @Post("print/:docType/:id") @HttpCode(200)
-  printText(@Ctx() ctx: RequestContext, @Param("docType") t: string, @Param("id", uuid) id: string, @Body(new ZodPipe(PrintTextRequest)) b: z.infer<typeof PrintTextRequest>) { return this.documents.printText(ctx, t, id, b.printerId, { amount: b.amount, concept: b.concept }); }
+  printText(@Ctx() ctx: RequestContext, @Param("docType") t: string, @Param("id", uuid) id: string, @Body(new ZodPipe(PrintTextRequest)) b: z.infer<typeof PrintTextRequest>) { return this.documents.printText(ctx, t, id, b.printerId, { amount: b.amount, concept: b.concept, date: b.date }); }
   @Post("printers/:id/deactivate") @HttpCode(200) @RequirePermission("documents.manage")
   deactivate(@Ctx() ctx: RequestContext, @Param("id", uuid) id: string) { return this.documents.deactivatePrinter(ctx, id); }
 }

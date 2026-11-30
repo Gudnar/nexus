@@ -1,6 +1,6 @@
 "use client";
 
-import { CASH_DENOMINATIONS, type CashRegisterSummary, type CashSessionDetail, type CashSessionSummary } from "@erp/contracts";
+import { CASH_DENOMINATIONS, type CashRegisterSummary, type CashSessionDetail, type CashSessionSummary, type FinanceCategoryView, type FinanceEntryView } from "@erp/contracts";
 import { Loader2, Plus, Wallet } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
@@ -287,12 +287,27 @@ function SessionView({ id, can, members, onChanged, onClose }: { id: string; can
 }
 
 function MovementForm({ session, onDone, onCancel }: { session: CashSessionDetail; onDone: (s: CashSessionDetail) => void; onCancel: () => void }) {
-  const [f, setF] = useState({ type: "EXPENSE", method: "CASH", amount: "", note: "" });
+  const [f, setF] = useState({ type: "EXPENSE", method: "CASH", amount: "", note: "", categoryId: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  // Ingresos y gastos van por Finanzas (con categoría y, si hace falta, aprobación); si no tienes ese permiso, se registran como siempre.
+  const [cats, setCats] = useState<FinanceCategoryView[] | null>(null);
+  useEffect(() => { void bff<FinanceCategoryView[]>("/bff/api/finance/categories", "GET").then((r) => setCats(r.ok ? r.data.filter((c) => c.status === "ACTIVE") : [])); }, []);
+  const options = (cats ?? []).filter((c) => c.kind === f.type);
+  const viaFinance = f.type !== "WITHDRAWAL" && options.length > 0;
+  useEffect(() => { if (viaFinance && !options.some((c) => c.id === f.categoryId)) setF((p) => ({ ...p, categoryId: options[0]!.id })); }, [f.type, cats]); // eslint-disable-line react-hooks/exhaustive-deps
   async function submit(e: FormEvent) {
     e.preventDefault();
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setNotice(null);
+    if (viaFinance) {
+      const r = await bff<FinanceEntryView>("/bff/api/finance/entries", "POST", { branchId: session.branchId, kind: f.type, categoryId: f.categoryId, amount: Number(f.amount), method: f.method, description: f.note, cashSessionId: session.id });
+      if (!r.ok) { setBusy(false); return setError(errorText(r)); }
+      if (r.data.status === "PENDING_APPROVAL") { setBusy(false); return setNotice(`Quedó pendiente de aprobación (${r.data.approval?.code ?? "solicitud"}). Cuando lo aprueben, regístralo desde Finanzas → Ingresos y gastos.`); }
+      const d = await bff<CashSessionDetail>(`/bff/api/cash/sessions/${session.id}`, "GET");
+      setBusy(false);
+      return d.ok ? onDone(d.data) : setError(errorText(d));
+    }
     const r = await bff<CashSessionDetail>(`/bff/api/cash/sessions/${session.id}/movements`, "POST", { type: f.type, method: f.method, amount: Number(f.amount), note: f.note });
     setBusy(false);
     if (r.ok) return onDone(r.data);
@@ -306,8 +321,10 @@ function MovementForm({ session, onDone, onCancel }: { session: CashSessionDetai
         <Field label="Medio"><select className={inputCls} value={f.method} onChange={(e) => setF({ ...f, method: e.target.value })}>{Object.entries(METHOD).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
         <Field label="Importe"><input type="number" min={0} step="any" className={inputCls} value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} required aria-label="Importe del movimiento" /></Field>
       </div>
+      {viaFinance && <Field label="Categoría"><select className={inputCls} value={f.categoryId} onChange={(e) => setF({ ...f, categoryId: e.target.value })} aria-label="Categoría del movimiento">{options.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>}
       <Field label="Motivo" hint="Queda registrado con tu nombre."><input className={inputCls} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} required minLength={3} maxLength={300} aria-label="Motivo del movimiento" /></Field>
       {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}
+      {notice && <p role="status" className="rounded-lg bg-success-soft px-3 py-2 text-[13px] text-success" data-testid="move-notice">{notice}</p>}
       <div className="flex justify-end gap-2">
         <button type="button" className={btnSecondary} onClick={onCancel}>Volver</button>
         <button className={btnPrimary} disabled={busy}>{busy && <Loader2 className="size-4 animate-spin" aria-hidden />} Registrar</button>

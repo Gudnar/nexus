@@ -8,25 +8,28 @@ import { Clock } from "../access/clock";
 import { localParts } from "../access/schedule";
 import { badRequest, conflict, forbid, notFound } from "../admin/actor";
 import type { RequestContext } from "../common/request-context";
+import { CashDailyService } from "../cash/daily.service";
+import { FinanceEntriesService } from "../finance/entries.service";
 import { PurchasingService } from "../purchasing/purchasing.service";
 import { QuotesService } from "../sales/quotes.service";
 import { SalesService } from "../sales/sales.service";
 import { buildEscpos, layoutText, plainText, testTicket, type Codepage, type CutMode } from "./escpos";
 import { renderDocument, type DocData } from "./render-document";
 
-const LABEL: Record<DocumentType, string> = { SALE_RECEIPT: "Recibo de venta", QUOTE: "Cotización", PURCHASE_ORDER: "Orden de compra", SUPPLIER_DEPOSIT: "Boleta de depósito a proveedor" };
+const LABEL: Record<DocumentType, string> = { SALE_RECEIPT: "Recibo de venta", QUOTE: "Cotización", PURCHASE_ORDER: "Orden de compra", SUPPLIER_DEPOSIT: "Boleta de depósito a proveedor", FINANCE_VOUCHER: "Comprobante de ingreso o gasto", CASH_DAILY: "Caja diaria", CASH_CLOSING: "Cierre de caja" };
 /** Permiso necesario para imprimir cada tipo (el de ver el documento de origen). */
-const READ: Record<DocumentType, string> = { SALE_RECEIPT: "sales.read", QUOTE: "sales.read", PURCHASE_ORDER: "purchases.read", SUPPLIER_DEPOSIT: "purchases.read" };
+const READ: Record<DocumentType, string> = { SALE_RECEIPT: "sales.read", QUOTE: "sales.read", PURCHASE_ORDER: "purchases.read", SUPPLIER_DEPOSIT: "purchases.read", FINANCE_VOUCHER: "finance.entries.read", CASH_DAILY: "cash.read", CASH_CLOSING: "cash.read" };
 const DISCLAIMER: Partial<Record<DocumentType, string>> = {
   SALE_RECEIPT: "Documento comercial interno. No es una factura ni tiene validez fiscal.",
   QUOTE: "Cotización sujeta a disponibilidad y a la vigencia indicada. No es una factura.",
 };
 
-const defaults = (t: DocumentType): DocumentConfig => DocumentConfig.parse({ paper: t === "SALE_RECEIPT" || t === "SUPPLIER_DEPOSIT" ? "THERMAL_80" : "LETTER", footerText: t === "SALE_RECEIPT" ? "¡Gracias por su compra!" : "" });
+const defaults = (t: DocumentType): DocumentConfig => DocumentConfig.parse({ paper: t === "SALE_RECEIPT" || t === "SUPPLIER_DEPOSIT" || t === "FINANCE_VOUCHER" || t === "CASH_DAILY" || t === "CASH_CLOSING" ? "THERMAL_80" : "LETTER", footerText: t === "SALE_RECEIPT" ? "¡Gracias por su compra!" : "" });
 const isType = (s: string): s is DocumentType => (DOCUMENT_TYPES as readonly string[]).includes(s);
 
 const n = (v: string, d = 2) => Number(v).toLocaleString("es-BO", { minimumFractionDigits: d, maximumFractionDigits: d });
 const q = (v: string) => Number(v).toLocaleString("es-BO", { maximumFractionDigits: 4 });
+const dmy = (iso: string) => iso.split("-").reverse().join("/");
 const METHOD: Record<string, string> = { CASH: "Efectivo", TRANSFER: "Transferencia", QR: "QR", CARD: "Tarjeta", CHEQUE: "Cheque" };
 
 /**
@@ -41,6 +44,8 @@ export class DocumentsService {
     @Inject(SalesService) private readonly sales: SalesService,
     @Inject(QuotesService) private readonly quotes: QuotesService,
     @Inject(PurchasingService) private readonly purchasing: PurchasingService,
+    @Inject(FinanceEntriesService) private readonly entries: FinanceEntriesService,
+    @Inject(CashDailyService) private readonly dailyCash: CashDailyService,
   ) {}
 
   // ───────────── Plantillas ─────────────
@@ -153,6 +158,90 @@ export class DocumentsService {
         highlights: [{ label: "Monto a depositar", value: params.amount !== undefined ? `${n(String(params.amount))} ${a.currency}` : `________ ${a.currency}` }],
         lines: [], totals: [], taxes: [], payments: [], note: a.notes, signLines: ["Depositante", "Sello / N° de transacción del banco"],
         disclaimer: "Comprobante interno de solicitud de depósito. No reemplaza la boleta del banco.", currency: a.currency,
+      };
+    }
+    if (type === "FINANCE_VOUCHER") {
+      const e = await this.entries.get(ctx, id);
+      if (e.status !== "POSTED") throw conflict("NOT_POSTED", "Solo se imprime un movimiento ya registrado.");
+      const reversal = e.reversalOfId !== null;
+      const income = e.kind === "INCOME";
+      const abs = Math.abs(Number(e.amount)).toString();
+      return {
+        title: reversal ? "Comprobante de reverso" : income ? "Comprobante de ingreso" : "Comprobante de gasto", code: e.code, date: this.fmt(tz, e.createdAt), company,
+        branch: await this.branchOf(ctx, e.branch.id, e.cashSession?.registerName ?? null),
+        party: e.counterparty ? { label: income ? "Recibido de" : "Pagado a", name: e.counterparty } : null,
+        meta: [
+          { label: "Fecha", value: dmy(e.occurredOn) }, { label: "Categoría", value: e.category.name }, { label: "Concepto", value: e.description },
+          { label: "Forma de pago", value: METHOD[e.method] ?? e.method }, ...(e.receiptNo ? [{ label: "N° de comprobante", value: e.receiptNo }] : []),
+          ...(e.cashSession ? [{ label: "Turno", value: `${e.cashSession.code} · ${e.cashSession.registerName}` }] : []), { label: "Registrado por", value: e.createdBy },
+        ],
+        highlights: [{ label: reversal ? "Monto revertido" : income ? "Monto recibido" : "Monto pagado", value: `${n(abs)} BOB` }],
+        lines: [], totals: [], taxes: [], payments: [], note: null, currency: "BOB",
+        signLines: reversal ? ["Responsable"] : income ? ["Entregó conforme", "Recibido por"] : ["Recibí conforme", "Autorizado por"],
+        disclaimer: "Comprobante interno de caja. No es una factura ni tiene validez fiscal.",
+      };
+    }
+    if (type === "CASH_CLOSING") {
+      const x = await ctx.run(async (tx) => {
+        const visible = (await ctx.branchScope(tx, { allowAll: true, defaultToAll: true, minLevel: "VIEW" })).branchIds;
+        const s = await tx.cashSession.findUnique({ where: { id }, include: { register: { select: { name: true } } } });
+        if (!s || !visible.includes(s.branchId)) return null;
+        const closing = await tx.cashClosing.findFirst({ where: { sessionId: id }, orderBy: { version: "desc" } });
+        const count = await tx.cashCount.findFirst({ where: { sessionId: id, isClosing: true }, orderBy: { countedAt: "desc" } });
+        const diff = await tx.cashDifference.findFirst({ where: { sessionId: id }, orderBy: { createdAt: "desc" } });
+        const who = await tx.membership.findMany({ where: { userId: { in: [s.responsibleId, ...(s.closedById ? [s.closedById] : [])] } }, select: { userId: true, user: { select: { name: true } } } });
+        return { s, closing, count, diff, names: new Map(who.map((m) => [m.userId, m.user.name])) };
+      });
+      if (!x) throw notFound("Turno de caja");
+      if (!x.closing && !x.count) throw conflict("NOT_CLOSED", "Ese turno todavía no tiene cierre ni arqueo final.");
+      const snap = (x.closing?.snapshot ?? {}) as { expectedCash?: string; countedCash?: string; difference?: string; denominations?: Record<string, number>; totalsByMethod?: { method: string; net: string; income: string }[]; justification?: string | null; decision?: string | null };
+      const expected = snap.expectedCash ?? x.count?.expectedCash.toString() ?? "0";
+      const counted = snap.countedCash ?? x.count?.countedCash.toString() ?? "0";
+      const difference = snap.difference ?? x.count?.difference.toString() ?? "0";
+      const denoms = snap.denominations ?? (x.count?.denominations as Record<string, number> | undefined) ?? {};
+      const STATUS: Record<string, string> = { PENDING: "Pendiente de aprobación", APPROVED: "Aprobada", REJECTED: "Rechazada" };
+      return {
+        title: "Cierre de caja", code: x.s.code, date: this.fmt(tz, (x.s.closedAt ?? x.s.openedAt).toISOString()), company, branch: await this.branchOf(ctx, x.s.branchId, x.s.register.name), party: null,
+        meta: [
+          { label: "Caja", value: x.s.register.name }, { label: "Responsable", value: x.names.get(x.s.responsibleId) ?? "—" },
+          { label: "Apertura", value: this.fmt(tz, x.s.openedAt.toISOString()) }, ...(x.s.closedAt ? [{ label: "Cierre", value: this.fmt(tz, x.s.closedAt.toISOString()) }] : [{ label: "Estado", value: "En cierre" }]),
+          ...(x.s.closedById ? [{ label: "Cerrado por", value: x.names.get(x.s.closedById) ?? "—" }] : []),
+        ],
+        sections: [
+          { title: "Arqueo de efectivo", rows: [
+            { label: "Fondo inicial", value: n(x.s.openingCash.toString()) }, { label: "Efectivo esperado", value: n(expected) }, { label: "Efectivo contado", value: n(counted) },
+            { label: Number(difference) > 0 ? "SOBRANTE" : Number(difference) < 0 ? "FALTANTE" : "DIFERENCIA", value: n(difference), strong: true },
+            ...(x.diff ? [{ label: "Decisión", value: STATUS[x.diff.status] ?? x.diff.status }] : []),
+          ] },
+          ...(snap.totalsByMethod?.length ? [{ title: "Movimientos del turno por medio", rows: snap.totalsByMethod.map((m) => ({ label: METHOD[m.method] ?? m.method, value: n(m.net) })) }] : []),
+          ...(Object.keys(denoms).length ? [{ title: "Billetes y monedas contados", rows: Object.entries(denoms).sort((a, b) => Number(b[0]) - Number(a[0])).filter(([, k]) => k > 0).map(([d, k]) => ({ label: `Bs ${d} x ${k}`, value: n(String(Number(d) * k)) })) }] : []),
+        ],
+        lines: [], totals: [], taxes: [], payments: [], note: snap.justification ?? x.diff?.justification ?? null, currency: "BOB", signLines: ["Cajero", "Supervisor"],
+        disclaimer: "Comprobante interno de cierre de caja. No es un documento fiscal.",
+      };
+    }
+    if (type === "CASH_DAILY") {
+      const rep = await this.dailyCash.report(ctx, { date: params.date, branchId: id });
+      const b = rep.branches[0];
+      if (!b) throw notFound("Sucursal");
+      const cats = (list: { name: string; amount: string }[]) => list.map((c) => ({ label: `  ${c.name}`, value: n(c.amount) }));
+      return {
+        title: "Caja diaria", code: `CD-${rep.date.replace(/-/g, "")}`, date: dmy(rep.date), company, branch: await this.branchOf(ctx, b.branch.id),
+        party: null,
+        meta: [{ label: "Fecha", value: dmy(rep.date) }, ...b.sessions.map((s) => ({ label: "Turno", value: `${s.code} · ${s.registerName} · ${s.responsible}` }))],
+        sections: [
+          { title: "Efectivo", rows: [
+            { label: "Fondo inicial", value: n(b.opening) }, { label: "Cobros de ventas", value: n(b.cashSales) },
+            { label: "Otros ingresos", value: n(b.otherIncome.total) }, ...cats(b.otherIncome.byCategory),
+            { label: "Gastos", value: `-${n(b.expenses.total)}` }, ...cats(b.expenses.byCategory),
+            { label: "Retiros", value: `-${n(b.withdrawals)}` }, ...(Number(b.capitalPurchases) !== 0 ? [{ label: "Compras de capital", value: `-${n(b.capitalPurchases)}` }] : []), { label: "Pagos a proveedores", value: `-${n(b.supplierPayments)}` }, { label: "Reintegros", value: `-${n(b.refunds)}` },
+            ...(Number(b.transfersNet) !== 0 ? [{ label: "Traspasos", value: n(b.transfersNet) }] : []), ...(Number(b.adjustments) !== 0 ? [{ label: "Ajustes por reverso", value: n(b.adjustments) }] : []),
+            { label: "EFECTIVO DEL DIA", value: n(b.cashTotal), strong: true },
+          ] },
+          ...(b.otherMethods.length ? [{ title: "Otros medios de pago", rows: b.otherMethods.map((m) => ({ label: METHOD[m.method] ?? m.method, value: `+${n(m.income)} / -${n(m.outflow)}` })) }] : []),
+        ],
+        lines: [], totals: [], taxes: [], payments: [], note: null, currency: "BOB", signLines: ["Responsable de caja", "Administración"],
+        disclaimer: "Resumen interno de caja. No es un documento fiscal.",
       };
     }
     if (type === "SALE_RECEIPT") {

@@ -1,12 +1,14 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, Put, Query } from "@nestjs/common";
 import {
-  CashCloseInput, CashCountInput, CashDecisionInput, CashMovementInput, CashOpenInput, CashParticipantInput, CashReasonInput, CashRegisterInput, CashRegisterPatch, CashSettings, CashTransferInput,
+  CashCloseInput, CashCountInput, CashDecisionInput, CashMovementInput, CashOpenInput, CashParticipantInput, CashReasonInput, CashRegisterInput, CashRegisterPatch, CashSettings, CashTransferInput, DailyCashQuery, CashClosingQuery, CashCountQuery,
 } from "@erp/contracts";
 import { z } from "zod";
 import { Ctx, RequirePermission } from "../common/decorators";
 import type { RequestContext } from "../common/request-context";
 import { ZodPipe } from "../common/zod.pipe";
 import { CashService } from "./cash.service";
+import { CashClosingsService } from "./closings.service";
+import { CashDailyService } from "./daily.service";
 
 const uuid = new ParseUUIDPipe();
 const SessionsQuery = z.object({ status: z.enum(["OPEN", "CLOSING", "CLOSED"]).optional(), registerId: z.string().uuid().optional() });
@@ -18,7 +20,11 @@ const ReportQuery = z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).opt
  */
 @Controller("api/v1/cash")
 export class CashController {
-  constructor(@Inject(CashService) private readonly cash: CashService) {}
+  constructor(
+    @Inject(CashService) private readonly cash: CashService,
+    @Inject(CashDailyService) private readonly dailyCash: CashDailyService,
+    @Inject(CashClosingsService) private readonly closings: CashClosingsService,
+  ) {}
 
   @Get("registers") @RequirePermission("cash.read")
   registers(@Ctx() ctx: RequestContext) { return this.cash.listRegisters(ctx); }
@@ -57,6 +63,12 @@ export class CashController {
   @Post("movements/:id/reverse") @HttpCode(200) @RequirePermission("cash.close_session")
   reverse(@Ctx() ctx: RequestContext, @Param("id", uuid) id: string, @Body(new ZodPipe(CashReasonInput)) b: CashReasonInput) { return this.cash.reverse(ctx, id, b.reason); }
 
+  @Get("closings") @RequirePermission("cash.read")
+  closingList(@Ctx() ctx: RequestContext, @Query(new ZodPipe(CashClosingQuery)) q: CashClosingQuery) { return this.closings.list(ctx, q); }
+  @Get("counts") @RequirePermission("cash.read")
+  countList(@Ctx() ctx: RequestContext, @Query(new ZodPipe(CashCountQuery)) q: CashCountQuery) { return this.closings.counts(ctx, q); }
+  @Get("daily") @RequirePermission("cash.read")
+  daily(@Ctx() ctx: RequestContext, @Query(new ZodPipe(DailyCashQuery)) q: DailyCashQuery) { return this.dailyCash.report(ctx, q); }
   @Get("report") @RequirePermission("cash.read")
   report(@Ctx() ctx: RequestContext, @Query(new ZodPipe(ReportQuery)) q: z.infer<typeof ReportQuery>) { return this.cash.report(ctx, q); }
 }
