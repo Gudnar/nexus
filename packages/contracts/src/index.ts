@@ -897,9 +897,35 @@ export type DepositVoucherParams = z.infer<typeof DepositVoucherParams>;
 
 export const PurchaseLineInput = z.object({
   productId: Uuid,
+  /** Cantidad y costo unitario expresados en `unitId` (si se indica) o en la unidad base del producto. */
   quantity: z.number().positive().max(1_000_000_000),
   unitCost: z.number().min(0).max(1_000_000_000),
+  /** Unidad de compra: la base o una conversión configurada en el producto (caja, docena…). Sin indicar = unidad base. */
+  unitId: Uuid.nullable().optional(),
 });
+export type PurchaseLineInput = z.infer<typeof PurchaseLineInput>;
+
+/** Buscador de productos para armar una compra: trae sus unidades con la conversión y el último costo conocido. */
+export const PurchaseLookupQuery = z.object({
+  q: z.string().trim().max(80).optional(),
+  /** Ids separados por coma (para abrir una orden ya guardada). */
+  ids: z.string().max(4000).optional(),
+  /** Con proveedor, el último costo sale primero de lo que ese proveedor vendió. */
+  supplierId: Uuid.optional(),
+  limit: z.coerce.number().int().min(1).max(20).default(8),
+});
+export type PurchaseLookupQuery = z.infer<typeof PurchaseLookupQuery>;
+export const PurchaseLookupItem = z.object({
+  id: Uuid, code: z.string(), name: z.string(), trackLots: z.boolean(), trackExpiry: z.boolean(),
+  baseUnit: z.object({ id: Uuid, code: z.string(), decimals: z.number().int() }),
+  /** Unidades en que se puede comprar: la base (factor 1) y las conversiones del producto. 1 unidad = `factor` unidades base. */
+  units: z.array(z.object({ id: Uuid, code: z.string(), factor: z.string(), isBase: z.boolean() })),
+  /** Último costo pagado, por unidad base. */
+  lastCost: z.string().nullable(),
+  /** Si el texto buscado fue el código de barras de una presentación (caja), esa unidad. */
+  matchedUnitId: Uuid.nullable(),
+});
+export type PurchaseLookupItem = z.infer<typeof PurchaseLookupItem>;
 export const PurchaseOrderInput = z.object({
   supplierId: Uuid,
   warehouseId: Uuid,
@@ -927,7 +953,10 @@ export type PurchaseOrderSummary = z.infer<typeof PurchaseOrderSummary>;
 export const PurchaseOrderDetail = PurchaseOrderSummary.extend({
   lines: z.array(z.object({
     id: Uuid, productId: Uuid, productCode: z.string(), productName: z.string(), unit: z.string(), trackLots: z.boolean(), trackExpiry: z.boolean(),
+    /** Siempre en unidad base. */
     quantity: z.string(), unitCost: z.string(), receivedQty: z.string(), pendingQty: z.string(),
+    /** Cómo se pidió: unidad de compra, factor a unidad base y lo tecleado. Nulo = se pidió en unidad base. */
+    purchaseUnit: z.object({ id: Uuid, code: z.string(), factor: z.string(), quantity: z.string(), unitCost: z.string() }).nullable(),
   })),
   receipts: z.array(z.object({ id: Uuid, code: z.string(), status: z.enum(["POSTED", "VOIDED"]), createdAt: z.string() })),
 });
@@ -2040,7 +2069,7 @@ export type PaymentLedgerList = z.infer<typeof PaymentLedgerList>;
 
 export const SalesReportQuery = z.object({
   from: FinanceDate.optional(), to: FinanceDate.optional(), branchId: Uuid.optional(),
-  groupBy: z.enum(["day", "month", "branch", "seller", "product", "method"]).default("day"),
+  groupBy: z.enum(["day", "month", "branch", "seller", "customer", "product", "method"]).default("day"),
 });
 export type SalesReportQuery = z.infer<typeof SalesReportQuery>;
 export const SalesReportRow = z.object({ key: z.string(), label: z.string(), count: z.number().int(), qty: z.string().nullable(), net: z.string(), tax: z.string(), total: z.string(), discount: z.string(), cost: z.string(), gross: z.string() });
@@ -2050,6 +2079,32 @@ export const SalesReport = z.object({
   totals: z.object({ count: z.number().int(), net: z.string(), tax: z.string(), total: z.string(), discount: z.string(), cost: z.string(), gross: z.string(), returnsNet: z.string(), returnsCost: z.string() }),
 });
 export type SalesReport = z.infer<typeof SalesReport>;
+
+/** Ranking de clientes por lo que compraron en el periodo (ventas confirmadas, sin impuestos, menos devoluciones). */
+export const TopCustomersQuery = z.object({
+  from: FinanceDate.optional(), to: FinanceDate.optional(), branchId: Uuid.optional(),
+  rankBy: z.enum(["amount", "count"]).default("amount"),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+export type TopCustomersQuery = z.infer<typeof TopCustomersQuery>;
+export const TopCustomerRow = z.object({
+  rank: z.number().int(), customerId: z.string(), code: z.string(), name: z.string(), taxId: z.string().nullable(),
+  count: z.number().int(), net: z.string(), returns: z.string(), purchases: z.string(), cost: z.string(), gross: z.string(),
+  avgTicket: z.string(), share: z.string(), lastPurchase: z.string(),
+});
+export type TopCustomerRow = z.infer<typeof TopCustomerRow>;
+export const TopCustomersReport = z.object({
+  from: z.string(), to: z.string(), rankBy: z.string(), limit: z.number().int(), rows: z.array(TopCustomerRow),
+  totals: z.object({
+    /** Clientes distintos con compras en el periodo (no solo los que salen en el ranking). */
+    customers: z.number().int(), count: z.number().int(), net: z.string(), returns: z.string(), purchases: z.string(),
+    /** Ventas sin cliente asignado (mostrador): no entran al ranking. */
+    anonymousCount: z.number().int(), anonymousNet: z.string(),
+    /** Ventas netas de todo el periodo (con y sin cliente): base de la participación. */
+    periodNet: z.string(), topPurchases: z.string(),
+  }),
+});
+export type TopCustomersReport = z.infer<typeof TopCustomersReport>;
 
 export const CashflowQuery = z.object({ from: FinanceDate.optional(), to: FinanceDate.optional(), branchId: Uuid.optional(), groupBy: z.enum(["day", "month"]).default("day"), method: PaymentMethod.optional() });
 export type CashflowQuery = z.infer<typeof CashflowQuery>;

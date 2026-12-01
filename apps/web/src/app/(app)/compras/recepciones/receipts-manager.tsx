@@ -1,13 +1,13 @@
 "use client";
 
 import type { GoodsReceiptSummary } from "@erp/contracts";
-import { Loader2, PackageCheck, Plus, Trash2 } from "lucide-react";
+import { Loader2, PackageCheck, Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { Field, money, num } from "@/components/field";
 import { Modal } from "@/components/modal";
 import { MissingSetup } from "@/components/missing-setup";
-import { ProductPicker, type PickedProduct } from "@/components/product-picker";
+import { basePayload, linesProblem, PurchaseLines, type PLine } from "@/components/purchase-lines";
 import { btnPrimary, btnSecondary, Card, EmptyState, inputCls, StatusBadge } from "@/components/ui";
 import { bff, errorText } from "@/lib/client-api";
 
@@ -50,7 +50,7 @@ export function ReceiptsManager({ receipts, suppliers, warehouses, canReceive }:
         )}
       </Card>
 
-      <Modal open={creating} onClose={() => setCreating(false)} title="Recepción directa (sin orden)" size="lg">
+      <Modal open={creating} onClose={() => setCreating(false)} title="Recepción directa (sin orden)" size="xl">
         {creating && <DirectForm suppliers={suppliers} warehouses={warehouses} onDone={() => { setCreating(false); router.refresh(); }} onCancel={() => setCreating(false)} />}
       </Modal>
       <Modal open={voiding !== null} onClose={() => setVoiding(null)} title="Anular recepción">
@@ -85,25 +85,22 @@ function VoidForm({ receipt, onDone, onCancel }: { receipt: GoodsReceiptSummary;
   );
 }
 
-interface DLine { key: number; product: PickedProduct | null; quantity: string; unitCost: string; lotCode: string; expiresOn: string }
-let seq = 0;
-const blank = (): DLine => ({ key: ++seq, product: null, quantity: "", unitCost: "", lotCode: "", expiresOn: "" });
-
 function DirectForm({ suppliers, warehouses, onDone, onCancel }: { suppliers: Opt[]; warehouses: Opt[]; onDone: () => void; onCancel: () => void }) {
   const [f, setF] = useState({ supplierId: suppliers[0]?.id ?? "", warehouseId: warehouses[0]?.id ?? "", supplierRef: "" });
-  const [lines, setLines] = useState<DLine[]>([blank()]);
+  const [lines, setLines] = useState<PLine[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const patch = (key: number, p: Partial<DLine>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...p } : l)));
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    if (lines.some((l) => !l.product)) return setError("Elige el producto en todas las líneas.");
+    const problem = linesProblem(lines);
+    if (problem) return setError(problem);
     setBusy(true);
+    // El stock y el costo trabajan en unidad base: lo tecleado en cajas se convierte aquí.
     const r = await bff("/bff/api/purchasing/receipts", "POST", {
       supplierId: f.supplierId, warehouseId: f.warehouseId, ...(f.supplierRef.trim() ? { supplierRef: f.supplierRef.trim() } : {}),
-      lines: lines.map((l) => ({ productId: l.product!.id, quantity: Number(l.quantity), unitCost: Number(l.unitCost), ...(l.lotCode.trim() || l.expiresOn ? { lot: { ...(l.lotCode.trim() ? { code: l.lotCode.trim() } : {}), ...(l.expiresOn ? { expiresOn: l.expiresOn } : {}) } } : {}) })),
+      lines: lines.map((l) => ({ ...basePayload(l), ...(l.lotCode.trim() || l.expiresOn ? { lot: { ...(l.lotCode.trim() ? { code: l.lotCode.trim() } : {}), ...(l.expiresOn ? { expiresOn: l.expiresOn } : {}) } } : {}) })),
     });
     setBusy(false);
     if (r.ok) return onDone();
@@ -111,31 +108,13 @@ function DirectForm({ suppliers, warehouses, onDone, onCancel }: { suppliers: Op
   }
 
   return (
-    <form onSubmit={submit} className="grid gap-5">
+    <form onSubmit={submit} className="grid gap-5" data-testid="direct-form">
       <div className="grid gap-4 sm:grid-cols-3">
         <Field label="Proveedor"><select className={inputCls} value={f.supplierId} onChange={(e) => setF({ ...f, supplierId: e.target.value })}>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
         <Field label="Almacén"><select className={inputCls} value={f.warehouseId} onChange={(e) => setF({ ...f, warehouseId: e.target.value })}>{warehouses.map((w) => <option key={w.id} value={w.id}>{w.name} ({w.code})</option>)}</select></Field>
         <Field label="Guía / factura (opcional)"><input className={inputCls} value={f.supplierRef} onChange={(e) => setF({ ...f, supplierRef: e.target.value })} maxLength={60} /></Field>
       </div>
-      <div className="grid gap-3">
-        {lines.map((l, i) => (
-          <div key={l.key} className="grid gap-3 rounded-lg border border-line p-3">
-            <div className="flex items-start gap-2">
-              <div className="flex-1"><ProductPicker value={l.product} onChange={(p) => patch(l.key, { product: p })} goodsOnly /></div>
-              <button type="button" className="grid size-10 place-items-center rounded-md text-ink-2 hover:bg-neutral-soft disabled:opacity-40" disabled={lines.length === 1} onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} aria-label={`Quitar línea ${i + 1}`}><Trash2 className="size-4" aria-hidden /></button>
-            </div>
-            {l.product && (
-              <div className="grid gap-3 sm:grid-cols-4">
-                <Field label={`Cantidad (${l.product.unit})`}><input type="number" step="any" min="0" className={inputCls} value={l.quantity} onChange={(e) => patch(l.key, { quantity: e.target.value })} required aria-label={`Cantidad, línea ${i + 1}`} /></Field>
-                <Field label="Costo unitario"><input type="number" step="any" min="0" className={inputCls} value={l.unitCost} onChange={(e) => patch(l.key, { unitCost: e.target.value })} required aria-label={`Costo, línea ${i + 1}`} /></Field>
-                {l.product.trackLots && <Field label="Lote (opcional)"><input className={inputCls} value={l.lotCode} onChange={(e) => patch(l.key, { lotCode: e.target.value })} maxLength={40} /></Field>}
-                {l.product.trackExpiry && <Field label="Vencimiento"><input type="date" className={inputCls} value={l.expiresOn} onChange={(e) => patch(l.key, { expiresOn: e.target.value })} required /></Field>}
-              </div>
-            )}
-          </div>
-        ))}
-        <div><button type="button" className={`${btnSecondary} h-8 px-3`} onClick={() => setLines((ls) => [...ls, blank()])}><Plus className="size-3.5" aria-hidden /> Agregar línea</button></div>
-      </div>
+      <PurchaseLines lines={lines} setLines={setLines} supplierId={f.supplierId} withLots allowRepeat autoFocus />
       {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}
       <div className="flex justify-end gap-2">
         <button type="button" className={btnSecondary} onClick={onCancel}>Cancelar</button>

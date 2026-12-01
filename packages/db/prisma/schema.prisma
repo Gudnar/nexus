@@ -713,6 +713,7 @@ model UnitOfMeasure {
   products    Product[]
   barcodes    ProductBarcode[]
   conversions ProductUnitConversion[]
+  purchaseLines PurchaseOrderLine[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -1350,13 +1351,21 @@ model PurchaseOrderLine {
   tenantId    String  @map("tenant_id") @db.Uuid
   orderId     String  @map("order_id") @db.Uuid
   productId   String  @map("product_id") @db.Uuid
+  /// Siempre en la unidad BASE del producto (stock, costos y recepciones trabajan en ella).
   quantity    Decimal @db.Decimal(18, 6)
   unitCost    Decimal @map("unit_cost") @db.Decimal(18, 6)
   receivedQty Decimal @default(0) @map("received_qty") @db.Decimal(18, 6)
+  /// Unidad en que se pidió (caja, docena…) y lo que se tecleó: se guarda para mostrar la orden como se pidió y no perder decimales
+  /// al dividir el costo. Nulo = se pidió en la unidad base. 1 unidad de compra = unitFactor unidades base.
+  unitId      String?  @map("unit_id") @db.Uuid
+  unitFactor  Decimal  @default(1) @map("unit_factor") @db.Decimal(18, 6)
+  unitQty     Decimal? @map("unit_qty") @db.Decimal(18, 6)
+  unitPrice   Decimal? @map("unit_price") @db.Decimal(18, 6)
 
   tenant   Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   order    PurchaseOrder       @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Cascade)
   product  Product             @relation(fields: [tenantId, productId], references: [tenantId, id], onDelete: Restrict)
+  unit     UnitOfMeasure?      @relation(fields: [tenantId, unitId], references: [tenantId, id], onDelete: Restrict)
   receipts GoodsReceiptLine[]
 
   @@unique([tenantId, id])

@@ -10,7 +10,7 @@ import { useEffect, useRef, type ReactNode } from "react";
  */
 export function Modal({
   open, onClose, title, children, size = "md",
-}: { open: boolean; onClose: () => void; title: string; children: ReactNode; size?: "md" | "lg" }) {
+}: { open: boolean; onClose: () => void; title: string; children: ReactNode; size?: "md" | "lg" | "xl" }) {
   const ref = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -26,8 +26,8 @@ export function Modal({
       onClose={onClose}
       onMouseDown={(e) => e.target === ref.current && onClose()}
       aria-label={title}
-      className={`m-auto w-[min(${size === "lg" ? "720px" : "540px"},94vw)] max-h-[90vh] rounded-lg border border-line bg-surface p-0 text-ink shadow-popover backdrop:bg-ink/40`}
-      style={{ width: `min(${size === "lg" ? 720 : 540}px, 94vw)` }}
+      className={`m-auto w-[min(${size === "xl" ? "980px" : size === "lg" ? "720px" : "540px"},94vw)] max-h-[90vh] rounded-lg border border-line bg-surface p-0 text-ink shadow-popover backdrop:bg-ink/40`}
+      style={{ width: `min(${size === "xl" ? 980 : size === "lg" ? 720 : 540}px, 94vw)` }}
     >
       {open && (
         <div className="flex max-h-[90vh] flex-col">

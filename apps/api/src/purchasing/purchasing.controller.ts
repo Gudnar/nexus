@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, Query } from "@nestjs/common";
-import { BankAccountInput, BankAccountPatch, GoodsReceiptInput, PurchaseOrderInput, PurchaseOrderPatch, PurchaseStatus, ReverseRequest, SupplierInput, SupplierPatch } from "@erp/contracts";
+import { BankAccountInput, BankAccountPatch, GoodsReceiptInput, PurchaseLookupQuery, PurchaseOrderInput, PurchaseOrderPatch, PurchaseStatus, ReverseRequest, SupplierInput, SupplierPatch } from "@erp/contracts";
 import { z } from "zod";
 import { Ctx, RequirePermission } from "../common/decorators";
 import type { RequestContext } from "../common/request-context";
@@ -29,6 +29,9 @@ export class PurchasingController {
   updateBankAccount(@Ctx() ctx: RequestContext, @Param("id", uuid) id: string, @Param("accountId", uuid) accountId: string, @Body(new ZodPipe(BankAccountPatch)) b: BankAccountPatch) { return this.purchasing.updateBankAccount(ctx, id, accountId, b); }
   @Get("suppliers/:id/history") @RequirePermission("purchases.read")
   history(@Ctx() ctx: RequestContext, @Param("id", uuid) id: string) { return this.purchasing.supplierHistory(ctx, id); }
+
+  @Get("lookup") @RequirePermission("purchases.read")
+  lookup(@Ctx() ctx: RequestContext, @Query(new ZodPipe(PurchaseLookupQuery)) q: PurchaseLookupQuery) { return this.purchasing.lookupProducts(ctx, q); }
 
   @Get("orders") @RequirePermission("purchases.read")
   orders(@Ctx() ctx: RequestContext, @Query(new ZodPipe(OrdersQuery)) q: z.infer<typeof OrdersQuery>) { return this.purchasing.listOrders(ctx, q); }

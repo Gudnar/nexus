@@ -11,7 +11,7 @@ type M = "GET" | "POST" | "PATCH";
 const api = (token: string, method: M, url: string, body?: unknown) => call(method, `/api/v1${url}`, { token, body });
 const isoDay = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
 
-const newOrder = async (lines: { productId: string; quantity: number; unitCost: number }[], extra: object = {}) => {
+const newOrder = async (lines: { productId: string; quantity: number; unitCost: number; unitId?: string | null }[], extra: object = {}) => {
   const r = await api(admin, "POST", "/purchasing/orders", { supplierId: S1, warehouseId: W1, lines, ...extra });
   assert.equal(r.status, 201, JSON.stringify(r.json));
   return r.json;
@@ -291,5 +291,102 @@ describe("concurrencia e integridad", () => {
   it("las acciones quedan auditadas", async () => {
     const acts = new Set((await withTenant(owner, world.tenantA, (tx) => tx.auditLog.findMany({ select: { action: true } }))).map((a) => a.action));
     for (const a of ["supplier.created", "purchase_order.created", "purchase_order.issued", "purchase_order.cancelled", "purchase_order.closed", "goods_receipt.posted", "goods_receipt.voided"]) assert.ok(acts.has(a), a);
+  });
+});
+
+describe("compra en otras unidades (caja, docena) y buscador", () => {
+  let CAJA: string, DOC: string, PC: string, PD: string;
+
+  before(async () => {
+    CAJA = (await api(admin, "POST", "/catalog/units", { code: "CAJA", name: "Caja", decimals: 0 })).json.id;
+    DOC = (await api(admin, "POST", "/catalog/units", { code: "DOC", name: "Docena", decimals: 0 })).json.id;
+    // Aceite: 1 caja = 12 UND, 1 docena = 12 UND; la caja grande tiene su propio código de barras.
+    PC = await product({ code: "ACE", name: "Aceite vegetal 1 L", conversions: [{ unitId: CAJA, factor: 12 }, { unitId: DOC, factor: 12 }], barcodes: [{ barcode: "7770001", unitId: null }, { barcode: "7770012", unitId: CAJA }] });
+    PD = await product({ code: "DEC", name: "Producto con decimales", baseUnitId: KG, conversions: [{ unitId: CAJA, factor: 0.25 }] });
+  });
+
+  it("el buscador trae las unidades con su factor, y el código de barras de la caja elige la caja", async () => {
+    const r = await api(admin, "GET", `/purchasing/lookup?q=ace`);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const ace = r.json.find((p: { code: string }) => p.code === "ACE");
+    assert.deepEqual(ace.units.map((u: { code: string; factor: string; isBase: boolean }) => [u.code, u.factor, u.isBase]), [["UND", "1", true], ["CAJA", "12", false], ["DOC", "12", false]]);
+    assert.equal(ace.matchedUnitId, null);
+    const caja = (await api(admin, "GET", `/purchasing/lookup?q=7770012`)).json;
+    assert.deepEqual([caja.length, caja[0].code, caja[0].matchedUnitId], [1, "ACE", CAJA]);
+    const exacto = (await api(admin, "GET", `/purchasing/lookup?q=P1`)).json;
+    assert.equal(exacto[0].code, "P1", "el código exacto va primero");
+  });
+
+  it("solo ofrece bienes activos y no encuentra lo que no existe; sin texto no devuelve nada", async () => {
+    assert.equal((await api(admin, "GET", `/purchasing/lookup?q=Servicio`)).json.length, 0, "un servicio no se compra");
+    assert.equal((await api(admin, "GET", `/purchasing/lookup?q=zzzzzz`)).json.length, 0);
+    assert.equal((await api(admin, "GET", `/purchasing/lookup`)).json.length, 0);
+    assert.equal((await api(admin, "GET", `/purchasing/lookup?q=ace&limit=1`)).json.length, 1);
+    assert.equal((await api(admin, "GET", `/purchasing/lookup?q=ace&limit=99`)).status, 400);
+  });
+
+  it("abre productos por id (para editar una orden)", async () => {
+    const r = await api(admin, "GET", `/purchasing/lookup?ids=${PC},${PD}`);
+    assert.deepEqual(r.json.map((p: { code: string }) => p.code).sort(), ["ACE", "DEC"]);
+  });
+
+  it("compra en cajas: guarda en unidad base, conserva lo tecleado y calcula el total sin perder decimales", async () => {
+    // 10 cajas a 100 la caja → 120 UND a 8,333333 c/u. El total es 1000, no 999,99996.
+    const o = await newOrder([{ productId: PC, quantity: 10, unitCost: 100, unitId: CAJA }]);
+    const l = o.lines[0];
+    assert.deepEqual([l.quantity, l.unitCost, l.unit], ["120", "8.333333", "UND"]);
+    assert.deepEqual(l.purchaseUnit, { id: CAJA, code: "CAJA", factor: "12", quantity: "10", unitCost: "100" });
+    assert.equal(o.total, "1000");
+    // En unidad base (o sin indicar unidad) no hay unidad de compra.
+    const b = await newOrder([{ productId: PC, quantity: 24, unitCost: 8, unitId: null }]);
+    assert.deepEqual([b.lines[0].quantity, b.lines[0].unitCost, b.lines[0].purchaseUnit], ["24", "8", null]);
+    const base = await api(admin, "GET", `/purchasing/lookup?q=ACE`);
+    const und = base.json[0].baseUnit.id;
+    const c = await newOrder([{ productId: PC, quantity: 6, unitCost: 8, unitId: und }]);
+    assert.equal(c.lines[0].purchaseUnit, null, "pedir en la unidad base es lo mismo que no indicar unidad");
+  });
+
+  it("al editar una orden en borrador cambia la unidad y se recalcula", async () => {
+    const o = await newOrder([{ productId: PC, quantity: 2, unitCost: 96, unitId: DOC }]);
+    assert.deepEqual([o.lines[0].quantity, o.lines[0].unitCost], ["24", "8"]);
+    const e = await api(admin, "PATCH", `/purchasing/orders/${o.id}`, { lines: [{ productId: PC, quantity: 3, unitCost: 150, unitId: CAJA }] });
+    assert.equal(e.status, 200, JSON.stringify(e.json));
+    assert.deepEqual([e.json.lines[0].quantity, e.json.lines[0].unitCost, e.json.lines[0].purchaseUnit.code, e.json.total], ["36", "12.5", "CAJA", "450"]);
+  });
+
+  it("rechaza una unidad que el producto no tiene y cantidades que no caben en la unidad base", async () => {
+    const otra = await api(admin, "POST", "/purchasing/orders", { supplierId: S1, warehouseId: W1, lines: [{ productId: P1, quantity: 1, unitCost: 1, unitId: CAJA }] });
+    assert.deepEqual([otra.status, otra.json.code], [400, "UNIT_NOT_ALLOWED"]);
+    // 0,5 caja de aceite = 6 UND (entero) sí; 0,3 caja = 3,6 UND no: la unidad base no admite decimales.
+    assert.equal((await api(admin, "POST", "/purchasing/orders", { supplierId: S1, warehouseId: W1, lines: [{ productId: PC, quantity: 0.5, unitCost: 50, unitId: CAJA }] })).status, 201);
+    const dec = await api(admin, "POST", "/purchasing/orders", { supplierId: S1, warehouseId: W1, lines: [{ productId: PC, quantity: 0.3, unitCost: 50, unitId: CAJA }] });
+    assert.deepEqual([dec.status, dec.json.code], [400, "INVALID_QUANTITY"]);
+    // El producto en KG sí admite decimales: 3 cajas de 0,25 kg = 0,75 kg.
+    assert.equal((await api(admin, "POST", "/purchasing/orders", { supplierId: S1, warehouseId: W1, lines: [{ productId: PD, quantity: 3, unitCost: 10, unitId: CAJA }] })).json.lines[0].quantity, "0.75");
+    const inexistente = await api(admin, "POST", "/purchasing/orders", { supplierId: S1, warehouseId: W1, lines: [{ productId: PC, quantity: 1, unitCost: 1, unitId: "00000000-0000-7000-8000-000000000000" }] });
+    assert.equal(inexistente.status, 400);
+  });
+
+  it("recibir una orden pedida en cajas deja el stock y el costo en unidad base", async () => {
+    const o = await newOrder([{ productId: PC, quantity: 5, unitCost: 120, unitId: CAJA }]);   // 60 UND a 10
+    await api(admin, "POST", `/purchasing/orders/${o.id}/issue`);
+    const r = await receive(admin, { orderId: o.id, lines: [{ orderLineId: o.lines[0].id, quantity: 60 }] });
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    assert.deepEqual(await stock(PC), ["60", "600"]);
+    const done = (await api(admin, "GET", `/purchasing/orders/${o.id}`)).json;
+    assert.deepEqual([done.status, done.lines[0].pendingQty, done.total], ["RECEIVED", "0", "600"]);
+  });
+
+  it("el último costo sugerido sale de lo recibido, y prefiere al proveedor elegido", async () => {
+    const r = (await api(admin, "GET", `/purchasing/lookup?q=ACE&supplierId=${S1}`)).json[0];
+    assert.equal(r.lastCost, "10", "último costo por unidad base (120 la caja ÷ 12)");
+    const sin = (await api(admin, "GET", `/purchasing/lookup?q=DEC`)).json[0];
+    assert.equal(sin.lastCost, null, "sin compras previas no hay costo sugerido");
+  });
+
+  it("exige permiso de lectura y no mezcla empresas", async () => {
+    assert.equal((await api(cashier, "GET", `/purchasing/lookup?q=ace`)).status, 403);
+    assert.equal((await api(adminB, "GET", `/purchasing/lookup?q=ace`)).json.length, 0);
+    assert.equal((await call("GET", `/api/v1/purchasing/lookup?q=ace`, {})).status, 401);
   });
 });

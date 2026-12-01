@@ -1,6 +1,6 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type {
-  GoodsReceiptInput, GoodsReceiptSummary, PurchaseOrderDetail, PurchaseOrderInput, PurchaseOrderPatch, PurchaseOrderSummary, PurchaseStatus,
+  GoodsReceiptInput, GoodsReceiptSummary, PurchaseLineInput, PurchaseLookupItem, PurchaseLookupQuery, PurchaseOrderDetail, PurchaseOrderInput, PurchaseOrderPatch, PurchaseOrderSummary, PurchaseStatus,
   SupplierInput, SupplierPatch, SupplierSummary, BankAccountInput, BankAccountPatch, BankAccountView, SupplierHistoryEntry,
 } from "@erp/contracts";
 import { Prisma, nextSequenceNumber, uuidv7, writeAudit, type BranchAccessLevel, type Tx } from "@erp/db";
@@ -26,7 +26,7 @@ async function nextCode(tx: Tx, tenantId: string, documentType: string, prefix: 
 const orderInclude = {
   supplier: { select: { id: true, code: true, name: true } },
   warehouse: { select: { id: true, code: true, name: true } },
-  lines: { include: { product: { select: { code: true, name: true, trackLots: true, trackExpiry: true, baseUnit: { select: { code: true } } } } }, orderBy: { id: "asc" as const } },
+  lines: { include: { product: { select: { code: true, name: true, trackLots: true, trackExpiry: true, baseUnit: { select: { code: true } } } }, unit: { select: { code: true } } }, orderBy: { id: "asc" as const } },
   receipts: { select: { id: true, code: true, status: true, createdAt: true }, orderBy: { createdAt: "desc" as const } },
 } satisfies Prisma.PurchaseOrderInclude;
 type OrderRow = Prisma.PurchaseOrderGetPayload<{ include: typeof orderInclude }>;
@@ -239,7 +239,7 @@ export class PurchasingService {
     return ctx.run(async (tx) => {
       const wh = await this.warehouseFor(ctx, tx, input.warehouseId, "OPERATE");
       await this.assertSupplier(tx, input.supplierId);
-      await this.assertLines(tx, input.lines);
+      const lines = await this.resolveLines(tx, input.lines);
       const id = uuidv7();
       const code = await nextCode(tx, ctx.auth.tenantId, "PURCHASE_ORDER", "OC-");
       await tx.purchaseOrder.create({
@@ -248,7 +248,7 @@ export class PurchasingService {
           expectedOn: input.expectedOn ? dateOnly(input.expectedOn) : null, note: blank(input.note), createdById: ctx.auth.userId,
         },
       });
-      await this.writeLines(tx, ctx.auth.tenantId, id, input.lines);
+      await this.writeLines(tx, ctx.auth.tenantId, id, lines);
       await writeAudit(tx, ctx.auth.tenantId, { action: "purchase_order.created", entityType: "purchase_order", entityId: id, branchId: wh.branchId, actorUserId: ctx.auth.userId, after: { code, lines: input.lines.length } });
       return toOrderDetail(await tx.purchaseOrder.findUniqueOrThrow({ where: { id }, include: orderInclude }));
     });
@@ -262,9 +262,9 @@ export class PurchasingService {
       if (patch.warehouseId && patch.warehouseId !== o.warehouseId) branchId = (await this.warehouseFor(ctx, tx, patch.warehouseId, "OPERATE")).branchId;
       if (patch.supplierId) await this.assertSupplier(tx, patch.supplierId);
       if (patch.lines) {
-        await this.assertLines(tx, patch.lines);
+        const lines = await this.resolveLines(tx, patch.lines);
         await tx.purchaseOrderLine.deleteMany({ where: { orderId: id } });
-        await this.writeLines(tx, ctx.auth.tenantId, id, patch.lines);
+        await this.writeLines(tx, ctx.auth.tenantId, id, lines);
       }
       await tx.purchaseOrder.update({
         where: { id },
@@ -462,23 +462,115 @@ export class PurchasingService {
     if (s.status !== "ACTIVE") throw conflict("SUPPLIER_INACTIVE", "El proveedor está inactivo.");
   }
 
-  private async assertLines(tx: Tx, lines: { productId: string; quantity: number }[]) {
+  /**
+   * Valida las líneas y las pasa a unidad base. La cantidad y el costo llegan en la unidad de compra elegida (caja, docena…): 1 unidad de
+   * compra = factor unidades base. Stock, costos y recepciones trabajan siempre en la unidad base; lo tecleado se guarda aparte.
+   */
+  private async resolveLines(tx: Tx, lines: PurchaseLineInput[]): Promise<ResolvedLine[]> {
     const ids = [...new Set(lines.map((l) => l.productId))];
     if (ids.length !== lines.length) throw badRequest("DUPLICATE_PRODUCT", "Un producto no puede repetirse en la orden: suma las cantidades en una sola línea.");
-    const products = await tx.product.findMany({ where: { id: { in: ids } }, select: { id: true, code: true, kind: true, status: true, baseUnit: { select: { decimals: true } } } });
+    const products = await tx.product.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, code: true, kind: true, status: true, baseUnitId: true, baseUnit: { select: { decimals: true, code: true } }, conversions: { select: { unitId: true, factor: true } } },
+    });
     if (products.length !== ids.length) throw notFound("Producto");
-    for (const p of products) {
+    return lines.map((l) => {
+      const p = products.find((x) => x.id === l.productId)!;
       if (p.kind !== "GOODS") throw badRequest("NOT_STOCKABLE", `${p.code} es un servicio: no se compra para inventario.`);
       if (p.status !== "ACTIVE") throw conflict("PRODUCT_INACTIVE", `${p.code} está inactivo.`);
-      const q = lines.find((l) => l.productId === p.id)!.quantity;
-      if (!D(q).toDecimalPlaces(p.baseUnit.decimals).eq(D(q))) throw badRequest("INVALID_QUANTITY", `${p.code} admite hasta ${p.baseUnit.decimals} decimales en su unidad base.`);
+      let factor = D(1);
+      let unitId: string | null = null;
+      if (l.unitId && l.unitId !== p.baseUnitId) {
+        const c = p.conversions.find((x) => x.unitId === l.unitId);
+        if (!c) throw badRequest("UNIT_NOT_ALLOWED", `${p.code}: esa unidad no está configurada para el producto.`);
+        factor = c.factor;
+        unitId = l.unitId;
+      }
+      const quantity = D(l.quantity).mul(factor);
+      if (!quantity.toDecimalPlaces(p.baseUnit.decimals).eq(quantity)) {
+        throw badRequest("INVALID_QUANTITY", `${p.code}: esa cantidad equivale a ${quantity.toString()} ${p.baseUnit.code}, y la unidad base admite hasta ${p.baseUnit.decimals} decimales.`);
+      }
+      return {
+        productId: p.id, quantity, unitCost: D(l.unitCost).div(factor).toDecimalPlaces(6),
+        unitId, unitFactor: factor, unitQty: unitId ? D(l.quantity) : null, unitPrice: unitId ? D(l.unitCost) : null,
+      };
+    });
+  }
+
+  private async writeLines(tx: Tx, tenantId: string, orderId: string, lines: ResolvedLine[]) {
+    for (const l of lines) {
+      await tx.purchaseOrderLine.create({
+        data: { id: uuidv7(), tenantId, orderId, productId: l.productId, quantity: l.quantity, unitCost: l.unitCost, unitId: l.unitId, unitFactor: l.unitFactor, unitQty: l.unitQty, unitPrice: l.unitPrice },
+      });
     }
   }
 
-  private async writeLines(tx: Tx, tenantId: string, orderId: string, lines: { productId: string; quantity: number; unitCost: number }[]) {
-    for (const l of lines) await tx.purchaseOrderLine.create({ data: { id: uuidv7(), tenantId, orderId, productId: l.productId, quantity: l.quantity, unitCost: l.unitCost } });
+  // ───────────── Buscador de productos para comprar ─────────────
+
+  /** Productos comprables con sus unidades (conversión incluida) y el último costo: un solo viaje para armar la línea. */
+  lookupProducts(ctx: RequestContext, q: PurchaseLookupQuery): Promise<PurchaseLookupItem[]> {
+    return ctx.run(async (tx) => {
+      const term = q.q?.trim() ?? "";
+      const ids = (q.ids ?? "").split(",").map((x) => x.trim()).filter((x) => /^[0-9a-f-]{36}$/i.test(x));
+      if (!term && ids.length === 0) return [];
+      const where: Prisma.ProductWhereInput = ids.length
+        ? { id: { in: ids }, kind: "GOODS" }
+        : {
+            kind: "GOODS", status: "ACTIVE",
+            OR: [
+              { code: { contains: term, mode: "insensitive" } }, { name: { contains: term, mode: "insensitive" } },
+              { barcodes: { some: { barcode: { contains: term, mode: "insensitive" } } } },
+            ],
+          };
+      const rows = await tx.product.findMany({
+        where, take: ids.length ? 50 : q.limit * 4, orderBy: { name: "asc" },
+        select: {
+          id: true, code: true, name: true, trackLots: true, trackExpiry: true,
+          baseUnit: { select: { id: true, code: true, decimals: true } },
+          conversions: { select: { unitId: true, factor: true, unit: { select: { code: true } } } },
+          barcodes: { select: { barcode: true, unitId: true } },
+        },
+      });
+      const t = term.toLowerCase();
+      const rank = (p: (typeof rows)[number]) => {
+        if (ids.length) return 0;
+        if (p.barcodes.some((b) => b.barcode.toLowerCase() === t) || p.code.toLowerCase() === t) return 0;
+        if (p.code.toLowerCase().startsWith(t)) return 1;
+        if (p.name.toLowerCase().startsWith(t)) return 2;
+        return 3;
+      };
+      const picked = ids.length ? rows : [...rows].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)).slice(0, q.limit);
+      const costOf = async (productId: string): Promise<string | null> => {
+        for (const supplierId of q.supplierId ? [q.supplierId, undefined] : [undefined]) {
+          const sup = supplierId ? { supplierId } : {};
+          const r = await tx.goodsReceiptLine.findFirst({ where: { productId, receipt: { status: "POSTED", ...sup } }, orderBy: { receipt: { createdAt: "desc" } }, select: { unitCost: true } });
+          if (r) return r.unitCost.toString();
+          const o = await tx.purchaseOrderLine.findFirst({ where: { productId, order: { status: { in: ["ISSUED", "PARTIALLY_RECEIVED", "RECEIVED"] }, ...sup } }, orderBy: { order: { createdAt: "desc" } }, select: { unitCost: true } });
+          if (o) return o.unitCost.toString();
+        }
+        return null;
+      };
+      const costs = await Promise.all(picked.map((p) => costOf(p.id)));
+      return picked.map((p, i) => ({
+        id: p.id, code: p.code, name: p.name, trackLots: p.trackLots, trackExpiry: p.trackExpiry, baseUnit: p.baseUnit,
+        units: [
+          { id: p.baseUnit.id, code: p.baseUnit.code, factor: "1", isBase: true },
+          ...[...p.conversions].sort((a, b) => a.factor.cmp(b.factor)).map((c) => ({ id: c.unitId, code: c.unit.code, factor: c.factor.toString(), isBase: false })),
+        ],
+        lastCost: costs[i] ?? null,
+        matchedUnitId: p.barcodes.find((b) => b.unitId && b.barcode.toLowerCase() === t)?.unitId ?? null,
+      }));
+    });
   }
 }
+
+interface ResolvedLine {
+  productId: string; quantity: Prisma.Decimal; unitCost: Prisma.Decimal;
+  unitId: string | null; unitFactor: Prisma.Decimal; unitQty: Prisma.Decimal | null; unitPrice: Prisma.Decimal | null;
+}
+/** Importe de una línea: si se pidió en otra unidad, lo tecleado (sin el redondeo de dividir el costo); si no, cantidad por costo. */
+const lineAmount = (l: { quantity: Prisma.Decimal; unitCost: Prisma.Decimal; unitQty: Prisma.Decimal | null; unitPrice: Prisma.Decimal | null }) =>
+  l.unitQty && l.unitPrice ? l.unitQty.mul(l.unitPrice) : l.quantity.mul(l.unitCost);
 
 const toBankAccount = (a: Prisma.SupplierBankAccountGetPayload<object>): BankAccountView => ({
   id: a.id, supplierId: a.supplierId, bankName: a.bankName, accountNumber: a.accountNumber, accountType: a.accountType as BankAccountView["accountType"], currency: a.currency,
@@ -494,13 +586,14 @@ const toSupplier = (s: SupplierRow): SupplierSummary => ({
 const toOrderSummary = (o: OrderRow): PurchaseOrderSummary => ({
   id: o.id, code: o.code, status: o.status, currency: o.currency, expectedOn: day(o.expectedOn), note: o.note, createdAt: o.createdAt.toISOString(),
   issuedAt: o.issuedAt?.toISOString() ?? null, supplier: o.supplier, warehouse: o.warehouse,
-  total: o.lines.reduce((s, l) => s.add(l.quantity.mul(l.unitCost)), D(0)).toDecimalPlaces(6).toString(),
+  total: o.lines.reduce((s, l) => s.add(lineAmount(l)), D(0)).toDecimalPlaces(6).toString(),
 });
 const toOrderDetail = (o: OrderRow): PurchaseOrderDetail => ({
   ...toOrderSummary(o),
   lines: o.lines.map((l) => ({
     id: l.id, productId: l.productId, productCode: l.product.code, productName: l.product.name, unit: l.product.baseUnit.code, trackLots: l.product.trackLots, trackExpiry: l.product.trackExpiry,
     quantity: l.quantity.toString(), unitCost: l.unitCost.toString(), receivedQty: l.receivedQty.toString(), pendingQty: l.quantity.sub(l.receivedQty).toString(),
+    purchaseUnit: l.unitId && l.unit && l.unitQty && l.unitPrice ? { id: l.unitId, code: l.unit.code, factor: l.unitFactor.toString(), quantity: l.unitQty.toString(), unitCost: l.unitPrice.toString() } : null,
   })),
   receipts: o.receipts.map((r) => ({ id: r.id, code: r.code, status: r.status, createdAt: r.createdAt.toISOString() })),
 });

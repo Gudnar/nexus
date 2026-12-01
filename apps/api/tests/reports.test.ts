@@ -189,3 +189,80 @@ describe("reporte de flujo de caja", () => {
     assert.equal((await api(cashier, "GET", "/reports/cashflow")).status, 403);
   });
 });
+
+describe("ventas por cliente y ranking de clientes", () => {
+  let CARLA: string, BRUNO: string;
+  const sellTo = async (customerId: string | null, qty: number) => {
+    const d = await api(admin, "POST", "/sales/orders", { warehouseId: W1, ...(customerId ? { customerId } : {}), lines: [{ productId: P, quantity: qty }] });
+    assert.equal(d.status, 201, JSON.stringify(d.json));
+    const c = await api(admin, "POST", `/sales/orders/${d.json.id}/confirm`, { payments: [{ method: "TRANSFER", amount: qty * 10 }] });
+    assert.equal(c.status, 200, JSON.stringify(c.json));
+  };
+
+  before(async () => {
+    CARLA = (await api(admin, "POST", "/sales/customers", { name: "Carla Rojas", taxId: "2" })).json.id;
+    BRUNO = (await api(admin, "POST", "/sales/customers", { name: "Bruno Mamani", taxId: "3" })).json.id;
+    await sellTo(CARLA, 10);                                    // una compra grande: 100
+    for (let i = 0; i < 3; i++) await sellTo(BRUNO, 1);         // tres compras chicas: 30
+    await sellTo(null, 1);                                      // mostrador, sin cliente: 10
+  });
+
+  it("ventas por cliente: una fila por cliente y «Sin cliente» para el mostrador", async () => {
+    const r = await get(admin, `/reports/sales?groupBy=customer`);
+    const by = (name: string) => r.rows.find((x: { label: string }) => x.label.includes(name));
+    assert.equal(by("Carla Rojas").net, "100");
+    assert.equal(by("Carla Rojas").count, 1);
+    assert.equal(by("Bruno Mamani").net, "30");
+    assert.equal(by("Bruno Mamani").count, 3);
+    assert.equal(by("Ana Quispe").net, "50");
+    assert.deepEqual([by("Sin cliente").key, by("Sin cliente").net], ["-", "10"]);
+    assert.equal(r.rows[0].label.includes("Carla Rojas"), true, "ordenado de mayor a menor venta");
+    const total = r.rows.reduce((s: number, x: { net: string }) => s + Number(x.net), 0);
+    assert.equal(String(total), r.totals.net, "las filas suman el total del reporte");
+  });
+
+  it("ranking por monto: compras netas (ventas menos devoluciones), ticket promedio y participación", async () => {
+    const r = await get(admin, `/reports/top-customers`);
+    assert.deepEqual(r.rows.map((x: { name: string }) => x.name), ["Carla Rojas", "Ana Quispe", "Bruno Mamani"]);
+    assert.deepEqual(r.rows.map((x: { rank: number }) => x.rank), [1, 2, 3]);
+    const [carla, ana, bruno] = r.rows;
+    assert.deepEqual([carla.count, carla.net, carla.purchases, carla.avgTicket, carla.gross, carla.share], [1, "100", "100", "100", "50", "52.6"]);
+    assert.deepEqual([ana.count, ana.net, ana.returns, ana.purchases, ana.avgTicket, ana.gross], [2, "50", "10", "40", "25", "25"], "la devolución resta de lo que compró");
+    assert.deepEqual([bruno.count, bruno.purchases, bruno.avgTicket], [3, "30", "10"]);
+    assert.equal(carla.lastPurchase, TODAY);
+    assert.deepEqual(
+      [r.totals.customers, r.totals.count, r.totals.net, r.totals.returns, r.totals.purchases, r.totals.anonymousCount, r.totals.anonymousNet, r.totals.periodNet],
+      [3, 6, "180", "10", "170", 1, "10", "190"],
+    );
+    assert.equal(r.totals.periodNet, (await get(admin, `/reports/sales`)).totals.net, "coincide con el reporte de ventas");
+  });
+
+  it("ranking por cantidad de compras", async () => {
+    const r = await get(admin, `/reports/top-customers?rankBy=count`);
+    assert.deepEqual(r.rows.map((x: { name: string; count: number }) => [x.name, x.count]), [["Bruno Mamani", 3], ["Ana Quispe", 2], ["Carla Rojas", 1]]);
+  });
+
+  it("el límite recorta el ranking pero los totales cuentan a todos", async () => {
+    const r = await get(admin, `/reports/top-customers?limit=1`);
+    assert.equal(r.rows.length, 1);
+    assert.equal(r.rows[0].name, "Carla Rojas");
+    assert.equal(r.totals.customers, 3);
+    assert.equal(r.totals.topPurchases, "100");
+  });
+
+  it("filtra por sucursal y por fechas", async () => {
+    const norte = await get(admin, `/reports/top-customers?branchId=${world.a2}`);
+    assert.deepEqual(norte.rows.map((x: { name: string; purchases: string; count: number }) => [x.name, x.purchases, x.count]), [["Ana Quispe", "10", 1]]);
+    const vacio = await get(admin, `/reports/top-customers?from=2020-01-01&to=2020-01-31`);
+    assert.deepEqual([vacio.rows.length, vacio.totals.customers, vacio.totals.periodNet], [0, 0, "0"]);
+  });
+
+  it("valida los parámetros, respeta el alcance y exige el permiso", async () => {
+    assert.equal((await api(admin, "GET", "/reports/top-customers?limit=0")).status, 400);
+    assert.equal((await api(admin, "GET", "/reports/top-customers?limit=101")).status, 400);
+    assert.equal((await api(admin, "GET", "/reports/top-customers?rankBy=otro")).status, 400);
+    assert.equal((await api(admin, "GET", "/reports/top-customers?from=2026-02-01&to=2026-01-01")).status, 400);
+    assert.equal((await api(cashier, "GET", "/reports/top-customers")).status, 403);
+    assert.equal((await get(adminB, `/reports/top-customers`)).rows.length, 0, "otra empresa no ve estos clientes");
+  });
+});

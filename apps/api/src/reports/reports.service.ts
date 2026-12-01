@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import type { CashflowQuery, CashflowReport, CashflowRow, SalesReport, SalesReportQuery, SalesReportRow } from "@erp/contracts";
+import type { CashflowQuery, CashflowReport, CashflowRow, SalesReport, SalesReportQuery, SalesReportRow, TopCustomersQuery, TopCustomersReport } from "@erp/contracts";
 import { Prisma, type Tx } from "@erp/db";
 import { Clock } from "../access/clock";
 import { localParts } from "../access/schedule";
@@ -47,7 +47,7 @@ export class ReportsService {
       const hi = `${addDays(to, 1)} 00:00:00`;
       const local = (col: string) => Prisma.sql`((${Prisma.raw(col)} AT TIME ZONE 'UTC') AT TIME ZONE ${tz})`;
       const f = Prisma.sql`f AS (
-        SELECT s.id, s.branch_id, s.seller_id, s.net_total, s.tax_total, s.total, s.discount_total, ${local("s.confirmed_at")} AS lt
+        SELECT s.id, s.branch_id, s.seller_id, s.customer_id, s.net_total, s.tax_total, s.total, s.discount_total, ${local("s.confirmed_at")} AS lt
           FROM sale s WHERE s.status = 'CONFIRMED' AND s.confirmed_at IS NOT NULL AND s.branch_id IN (${scope})
       ), g AS (SELECT * FROM f WHERE lt >= ${lo}::timestamp AND lt < ${hi}::timestamp)`;
       const cost = Prisma.sql`LEFT JOIN LATERAL (SELECT SUM(l.cost_total) AS cost FROM sale_line l WHERE l.sale_id = g.id) c ON true`;
@@ -63,6 +63,8 @@ export class ReportsService {
         rows = await tx.$queryRaw<R[]>(Prisma.sql`WITH ${f} SELECT COALESCE(g.seller_id::text, '-') AS key, NULL::text AS label, COUNT(*)::int AS n, NULL::numeric AS qty, SUM(g.net_total) AS net, SUM(g.tax_total) AS tax, SUM(g.total) AS total, SUM(g.discount_total) AS discount, COALESCE(SUM(c.cost), 0) AS cost FROM g ${cost} GROUP BY 1 ORDER BY SUM(g.net_total) DESC`);
         const names = new Map((await tx.membership.findMany({ where: { userId: { in: rows.map((r) => r.key).filter((k) => k !== "-") } }, select: { userId: true, user: { select: { name: true } } } })).map((m) => [m.userId, m.user.name]));
         for (const r of rows) r.label = r.key === "-" ? "Sin vendedor" : names.get(r.key) ?? "—";
+      } else if (q.groupBy === "customer") {
+        rows = await tx.$queryRaw<R[]>(Prisma.sql`WITH ${f} SELECT COALESCE(g.customer_id::text, '-') AS key, COALESCE(cu.code || ' · ' || cu.name, 'Sin cliente') AS label, COUNT(*)::int AS n, NULL::numeric AS qty, SUM(g.net_total) AS net, SUM(g.tax_total) AS tax, SUM(g.total) AS total, SUM(g.discount_total) AS discount, COALESCE(SUM(c.cost), 0) AS cost FROM g LEFT JOIN customer cu ON cu.id = g.customer_id ${cost} GROUP BY g.customer_id, cu.code, cu.name ORDER BY SUM(g.net_total) DESC`);
       } else if (q.groupBy === "product") {
         rows = await tx.$queryRaw<R[]>(Prisma.sql`WITH ${f} SELECT p.id::text AS key, p.code || ' · ' || p.name AS label, COUNT(DISTINCT l.sale_id)::int AS n, SUM(l.quantity) AS qty, SUM(l.net_amount) AS net, SUM(l.tax_amount) AS tax, SUM(l.total_amount) AS total, 0::numeric AS discount, COALESCE(SUM(l.cost_total), 0) AS cost FROM g JOIN sale_line l ON l.sale_id = g.id JOIN product p ON p.tenant_id = l.tenant_id AND p.id = l.product_id GROUP BY p.id, p.code, p.name ORDER BY SUM(l.net_amount) DESC LIMIT 500`);
       } else {
@@ -82,6 +84,70 @@ export class ReportsService {
       return {
         from, to, groupBy: q.groupBy, rows: rows.map(toRow),
         totals: { count: t.n, net: D(t.net).toString(), tax: D(t.tax).toString(), total: D(t.total).toString(), discount: D(t.discount).toString(), cost: D(t.cost).toString(), gross: D(t.net).sub(D(t.cost)).toString(), returnsNet: D(ret[0]?.net).toString(), returnsCost: D(ret[0]?.cost).toString() },
+      };
+    });
+  }
+
+  // ───────────── Ranking de clientes ─────────────
+
+  /**
+   * Clientes que más compran. Compra = ventas confirmadas sin impuestos del periodo menos las devoluciones del mismo periodo hechas sobre esas
+   * ventas. Las ventas sin cliente (mostrador) no entran al ranking pero se informan aparte. Ordena por monto o por cantidad de compras.
+   */
+  async topCustomers(ctx: RequestContext, q: TopCustomersQuery): Promise<TopCustomersReport> {
+    const { tz, from, to } = await this.range(ctx, q.from, q.to);
+    const zero = { customers: 0, count: 0, net: "0", returns: "0", purchases: "0", anonymousCount: 0, anonymousNet: "0", periodNet: "0", topPurchases: "0" };
+    return ctx.run(async (tx) => {
+      const ids = await this.scope(ctx, tx, q.branchId);
+      if (ids.length === 0) return { from, to, rankBy: q.rankBy, limit: q.limit, rows: [], totals: zero };
+      const scope = Prisma.join(ids.map((b) => Prisma.sql`${b}::uuid`));
+      const lo = `${from} 00:00:00`;
+      const hi = `${addDays(to, 1)} 00:00:00`;
+      const local = (col: string) => Prisma.sql`((${Prisma.raw(col)} AT TIME ZONE 'UTC') AT TIME ZONE ${tz})`;
+      type R = { id: string | null; n: number; net: Prisma.Decimal; cost: Prisma.Decimal; last: string };
+      const sales = await tx.$queryRaw<R[]>(Prisma.sql`
+        WITH f AS (SELECT s.id, s.customer_id, s.net_total, ${local("s.confirmed_at")} AS lt FROM sale s WHERE s.status = 'CONFIRMED' AND s.confirmed_at IS NOT NULL AND s.branch_id IN (${scope})),
+             g AS (SELECT * FROM f WHERE lt >= ${lo}::timestamp AND lt < ${hi}::timestamp)
+        SELECT g.customer_id::text AS id, COUNT(*)::int AS n, SUM(g.net_total) AS net,
+               COALESCE(SUM((SELECT SUM(l.cost_total) FROM sale_line l WHERE l.sale_id = g.id)), 0) AS cost, to_char(MAX(g.lt), 'YYYY-MM-DD') AS last
+          FROM g GROUP BY g.customer_id`);
+      const rets = await tx.$queryRaw<{ id: string; net: Prisma.Decimal }[]>(Prisma.sql`
+        SELECT s.customer_id::text AS id, SUM(r.net_total) AS net
+          FROM sale_return r JOIN sale s ON s.tenant_id = r.tenant_id AND s.id = r.sale_id
+         WHERE r.branch_id IN (${scope}) AND s.customer_id IS NOT NULL
+           AND ${local("r.created_at")} >= ${lo}::timestamp AND ${local("r.created_at")} < ${hi}::timestamp
+         GROUP BY s.customer_id`);
+      const retBy = new Map(rets.map((r) => [r.id, D(r.net)]));
+      const anon = sales.find((r) => r.id === null);
+      const named = sales.filter((r) => r.id !== null);
+      const periodNet = sales.reduce((s, r) => s.add(r.net), ZERO);
+      const rowsAll = named.map((r) => {
+        const returns = retBy.get(r.id!) ?? ZERO;
+        return { r, returns, purchases: D(r.net).sub(returns) };
+      });
+      rowsAll.sort((a, b) => (q.rankBy === "count" ? b.r.n - a.r.n || b.purchases.cmp(a.purchases) : b.purchases.cmp(a.purchases) || b.r.n - a.r.n));
+      const top = rowsAll.slice(0, q.limit);
+      const info = top.length
+        ? await tx.customer.findMany({ where: { id: { in: top.map((x) => x.r.id!) } }, select: { id: true, code: true, name: true, taxId: true } })
+        : [];
+      const byId = new Map(info.map((c) => [c.id, c]));
+      const rows = top.map((x, i) => {
+        const c = byId.get(x.r.id!);
+        return {
+          rank: i + 1, customerId: x.r.id!, code: c?.code ?? "—", name: c?.name ?? "—", taxId: c?.taxId ?? null,
+          count: x.r.n, net: D(x.r.net).toString(), returns: x.returns.toString(), purchases: x.purchases.toString(), cost: D(x.r.cost).toString(),
+          gross: D(x.r.net).sub(D(x.r.cost)).toString(), avgTicket: x.r.n ? D(x.r.net).div(x.r.n).toDecimalPlaces(2).toString() : "0",
+          share: periodNet.gt(0) ? x.purchases.div(periodNet).mul(100).toDecimalPlaces(1).toString() : "0", lastPurchase: x.r.last,
+        };
+      });
+      const sum = (pick: (x: (typeof rowsAll)[number]) => Prisma.Decimal) => rowsAll.reduce((s, x) => s.add(pick(x)), ZERO);
+      return {
+        from, to, rankBy: q.rankBy, limit: q.limit, rows,
+        totals: {
+          customers: named.length, count: named.reduce((s, r) => s + r.n, 0), net: sum((x) => D(x.r.net)).toString(), returns: sum((x) => x.returns).toString(),
+          purchases: sum((x) => x.purchases).toString(), anonymousCount: anon?.n ?? 0, anonymousNet: D(anon?.net).toString(), periodNet: periodNet.toString(),
+          topPurchases: top.reduce((s, x) => s.add(x.purchases), ZERO).toString(),
+        },
       };
     });
   }

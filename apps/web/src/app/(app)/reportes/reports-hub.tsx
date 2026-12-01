@@ -1,6 +1,6 @@
 "use client";
 
-import type { CashflowReport, MonthResultView, PayablesReport, ReceivablesReport, SalesReport } from "@erp/contracts";
+import type { CashflowReport, MonthResultView, PayablesReport, ReceivablesReport, SalesReport, TopCustomersReport } from "@erp/contracts";
 import { Download, Loader2, Search } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { money } from "@/components/field";
@@ -8,7 +8,7 @@ import { btnPrimary, btnSecondary, Card, inputCls } from "@/components/ui";
 import { bff, errorText } from "@/lib/client-api";
 import { downloadCsv } from "@/lib/csv";
 
-type Tab = "sales" | "cashflow" | "aging" | "results";
+type Tab = "sales" | "customers" | "cashflow" | "aging" | "results";
 type Can = { export: boolean; results: boolean; receivables: boolean; payables: boolean };
 type Branch = { id: string; name: string };
 const label = "grid gap-1 text-[11px] font-semibold uppercase tracking-wide text-ink-2";
@@ -19,7 +19,7 @@ const addMonths = (p: string, n: number) => { const [y, m] = p.split("-").map(Nu
 const pct = (num: number, den: number) => (den > 0 ? `${((num / den) * 100).toFixed(1).replace(".", ",")} %` : "—");
 const tone = (v: string | number) => (Number(v) < 0 ? "text-danger" : "text-ink");
 
-const TABS: { id: Tab; label: string }[] = [{ id: "sales", label: "Ventas" }, { id: "cashflow", label: "Flujo de caja" }, { id: "aging", label: "Cuentas por cobrar y pagar" }, { id: "results", label: "Gastos y utilidades" }];
+const TABS: { id: Tab; label: string }[] = [{ id: "sales", label: "Ventas" }, { id: "customers", label: "Ranking de clientes" }, { id: "cashflow", label: "Flujo de caja" }, { id: "aging", label: "Cuentas por cobrar y pagar" }, { id: "results", label: "Gastos y utilidades" }];
 
 /** Centro de reportes financieros. Cada pestaña consulta su reporte y se puede exportar a CSV (con permiso). */
 export function ReportsHub({ branches, today, can }: { branches: Branch[]; today: string; can: Can }) {
@@ -30,6 +30,7 @@ export function ReportsHub({ branches, today, can }: { branches: Branch[]; today
         {TABS.map((t) => <button key={t.id} role="tab" aria-selected={tab === t.id} data-testid={`rtab-${t.id}`} onClick={() => setTab(t.id)} className={`h-9 rounded-md px-3.5 text-[13px] font-medium ${tab === t.id ? "bg-brand text-white" : "text-ink-2 hover:bg-surface-muted"}`}>{t.label}</button>)}
       </div>
       {tab === "sales" && <SalesTab branches={branches} today={today} canExport={can.export} />}
+      {tab === "customers" && <CustomersTab branches={branches} today={today} canExport={can.export} />}
       {tab === "cashflow" && <CashflowTab branches={branches} today={today} canExport={can.export} />}
       {tab === "aging" && <AgingTab can={can} />}
       {tab === "results" && <ResultsTab today={today} can={can} />}
@@ -43,10 +44,10 @@ function Kpi({ title, value, tone: t = "text-ink", testid }: { title: string; va
 function Th({ children, right = false }: { children?: ReactNode; right?: boolean }) { return <th className={`px-3 ${right ? "text-right" : ""}`}>{children}</th>; }
 const headRow = "h-[42px] border-y border-line bg-surface-muted text-[11px] font-semibold uppercase tracking-wide text-ink-2";
 
-function RangeForm({ f, setF, branches, onSubmit, extra }: { f: { from: string; to: string; branchId: string }; setF: (v: { from: string; to: string; branchId: string }) => void; branches: Branch[]; onSubmit: (e: FormEvent) => void; extra?: ReactNode }) {
+function RangeForm({ f, setF, branches, onSubmit, extra, wide = false }: { f: { from: string; to: string; branchId: string }; setF: (v: { from: string; to: string; branchId: string }) => void; branches: Branch[]; onSubmit: (e: FormEvent) => void; extra?: ReactNode; wide?: boolean }) {
   return (
     <Card>
-      <form onSubmit={onSubmit} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1fr_auto]">
+      <form onSubmit={onSubmit} className={`grid gap-4 sm:grid-cols-2 ${wide ? "lg:grid-cols-[1fr_1fr_1fr_1fr_1fr_auto]" : "lg:grid-cols-[1fr_1fr_1fr_1fr_auto]"}`}>
         <label className={label}>Desde<input type="date" aria-label="Desde" className={field} value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} required /></label>
         <label className={label}>Hasta<input type="date" aria-label="Hasta" className={field} value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} required /></label>
         <label className={label}>Sucursal
@@ -64,7 +65,7 @@ const ExportBtn = ({ onClick, testid }: { onClick: () => void; testid: string })
 
 // ───────────── Ventas ─────────────
 
-const GROUPS: [string, string][] = [["day", "Por día"], ["month", "Por mes"], ["branch", "Por sucursal"], ["seller", "Por vendedor"], ["product", "Por producto"], ["method", "Por forma de pago"]];
+const GROUPS: [string, string][] = [["day", "Por día"], ["month", "Por mes"], ["branch", "Por sucursal"], ["seller", "Por vendedor"], ["customer", "Por cliente"], ["product", "Por producto"], ["method", "Por forma de pago"]];
 const METHODS: Record<string, string> = { CASH: "Efectivo", TRANSFER: "Transferencia", QR: "QR", CARD: "Tarjeta", CHEQUE: "Cheque" };
 
 function SalesTab({ branches, today, canExport }: { branches: Branch[]; today: string; canExport: boolean }) {
@@ -130,6 +131,85 @@ function SalesTab({ branches, today, canExport }: { branches: Branch[]; today: s
         )}
       </Card>
       <p className="text-[12px] text-ink-3">Ventas confirmadas sin impuestos. La utilidad bruta es ventas netas menos el costo de lo vendido; las devoluciones se muestran aparte.</p>
+    </div>
+  );
+}
+
+// ───────────── Ranking de clientes ─────────────
+
+const LIMITS = [10, 20, 50, 100];
+
+function CustomersTab({ branches, today, canExport }: { branches: Branch[]; today: string; canExport: boolean }) {
+  const [f, setF] = useState({ from: `${today.slice(0, 8)}01`, to: today, branchId: "" });
+  const [rankBy, setRankBy] = useState("amount");
+  const [limit, setLimit] = useState(20);
+  const [r, setR] = useState<TopCustomersReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const run = useCallback(async (q = f, by = rankBy, n = limit) => {
+    setError(null);
+    const u = new URLSearchParams({ from: q.from, to: q.to, rankBy: by, limit: String(n) });
+    if (q.branchId) u.set("branchId", q.branchId);
+    const res = await bff<TopCustomersReport>(`/bff/api/reports/top-customers?${u}`, "GET");
+    if (!res.ok) return setError(errorText(res));
+    setR(res.data);
+  }, [f, rankBy, limit]);
+  useEffect(() => { void run(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const t = r?.totals;
+  const topShare = t ? pct(Number(t.topPurchases), Number(t.periodNet)) : "—";
+  const maxShare = Math.max(1, ...(r?.rows ?? []).map((x) => Number(x.share)));
+  const exportCsv = () => r && downloadCsv(`ranking_clientes_${r.from}_${r.to}`, [
+    ["Puesto", "Código", "Cliente", "NIT/CI", "Compras", "Ventas netas", "Devoluciones", "Compras netas", "Ticket promedio", "Participación %", "Utilidad bruta", "Última compra"],
+    ...r.rows.map((x) => [x.rank, x.code, x.name, x.taxId ?? "", x.count, x.net, x.returns, x.purchases, x.avgTicket, x.share, x.gross, x.lastPurchase]),
+  ]);
+
+  return (
+    <div className="grid gap-5" data-testid="customers-report">
+      <RangeForm wide f={f} setF={setF} branches={branches} onSubmit={(e) => { e.preventDefault(); void run(); }}
+        extra={<>
+          <label className={label}>Ordenar por
+            <select aria-label="Ordenar por" className={field} value={rankBy} onChange={(e) => setRankBy(e.target.value)}><option value="amount">Monto comprado</option><option value="count">Cantidad de compras</option></select>
+          </label>
+          <label className={label}>Mostrar
+            <select aria-label="Mostrar" className={field} value={limit} onChange={(e) => setLimit(Number(e.target.value))}>{LIMITS.map((n) => <option key={n} value={n}>Los {n} primeros</option>)}</select>
+          </label>
+        </>} />
+      <ErrorBox msg={error} />
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Kpi title="Clientes que compraron" value={String(t?.customers ?? 0)} testid="c-customers" />
+        <Kpi title="Compras netas de clientes" value={`Bs ${money(t?.purchases ?? 0)}`} tone="text-success" testid="c-purchases" />
+        <Kpi title="Ventas sin cliente" value={`Bs ${money(t?.anonymousNet ?? 0)}`} testid="c-anonymous" />
+        <Kpi title="Peso del ranking" value={topShare} testid="c-topshare" />
+      </div>
+      <Card className="p-0">
+        <div className="flex items-center justify-between px-5 py-4">
+          <h2 className="text-[15px] font-semibold text-ink">Clientes que más compran <span className="ml-1 text-[13px] font-normal text-ink-2">{r ? `${dmy(r.from)} al ${dmy(r.to)}` : ""}</span></h2>
+          {canExport && r && <ExportBtn onClick={exportCsv} testid="export-customers" />}
+        </div>
+        {r === null ? <Spinner /> : r.rows.length === 0 ? <p className="px-5 pb-6 text-[13px] text-ink-3">Ningún cliente compró en ese periodo.</p> : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[13px]" data-testid="customers-table">
+              <thead><tr className={headRow}><th className="w-14 px-5">Puesto</th><th className="px-3">Cliente</th><Th right>Compras</Th><Th right>Ventas netas</Th><Th right>Devoluciones</Th><Th right>Compras netas</Th><Th right>Ticket promedio</Th><th className="px-3">Participación</th><th className="px-3">Última compra</th></tr></thead>
+              <tbody className="tabular-nums">
+                {r.rows.map((x) => (
+                  <tr key={x.customerId} className="h-[52px] border-b border-line-strong/40 text-body" data-testid={`crow-${x.customerId}`}>
+                    <td className="px-5 font-semibold text-ink-2">{x.rank}</td>
+                    <td className="px-3 font-sans"><span className="font-medium text-ink">{x.name}</span><span className="block text-xs text-ink-3">{x.code}{x.taxId ? ` · NIT/CI ${x.taxId}` : ""}</span></td>
+                    <td className="px-3 text-right">{x.count}</td>
+                    <td className="px-3 text-right">{money(x.net)}</td>
+                    <td className={`px-3 text-right ${Number(x.returns) > 0 ? "text-danger" : ""}`}>{Number(x.returns) > 0 ? `-${money(x.returns)}` : money(0)}</td>
+                    <td className="px-3 text-right font-semibold text-ink">{money(x.purchases)}</td>
+                    <td className="px-3 text-right">{money(x.avgTicket)}</td>
+                    <td className="px-3"><span className="text-[12px] text-ink-2">{x.share.replace(".", ",")} %</span><span className="mt-1 block h-1.5 rounded-full bg-brand/70" style={{ width: `${Math.max(2, (Number(x.share) / maxShare) * 100)}%`, maxWidth: 140 }} aria-hidden /></td>
+                    <td className="px-3 text-ink-2">{dmy(x.lastPurchase)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+      <p className="text-[12px] text-ink-3">Compras netas = ventas confirmadas sin impuestos menos las devoluciones del periodo. La participación es sobre las ventas netas de todo el periodo, incluidas las ventas sin cliente (mostrador), que no entran al ranking.</p>
     </div>
   );
 }
