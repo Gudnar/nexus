@@ -1,6 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import type { TokenResponse } from "@erp/contracts";
-import { API_URL, AT_COOKIE, RT_COOKIE, secondsToExpiry, sessionCookie } from "@/lib/session";
+import { API_URL, AT_COOKIE, RT_COOKIE, publicUrl, secondsToExpiry, sessionCookie } from "@/lib/session";
 
 /**
  * Protege las rutas de la aplicación. Si el access token venció y hay refresh token, lo
@@ -40,7 +40,7 @@ export async function middleware(req: NextRequest) {
 function toLogin(req: NextRequest) {
   // Sin ninguna cookie de sesión es una visita nueva, no una sesión vencida.
   const hadSession = req.cookies.has(AT_COOKIE) || req.cookies.has(RT_COOKIE);
-  return NextResponse.redirect(new URL(hadSession ? "/bff/auth/expired" : "/login", req.url));
+  return NextResponse.redirect(publicUrl(req, hadSession ? "/bff/auth/expired" : "/login"));
 }
 
 export const config = {

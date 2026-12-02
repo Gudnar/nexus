@@ -34,3 +34,21 @@ export function secondsToExpiry(jwt: string): number {
     return -1;
   }
 }
+
+/**
+ * URL absoluta pública de una ruta de la web. Detrás de un proxy inverso `req.url` trae el host interno (localhost:4310), así que las
+ * redirecciones se arman con el host y el protocolo que vio el navegador (x-forwarded-*); si el host llega como loopback y hay
+ * APP_PUBLIC_URL configurada, se usa esa.
+ */
+export function publicUrl(req: { url: string; headers: Headers }, path: string): URL {
+  const first = (v: string | null) => v?.split(",")[0]?.trim() || null;
+  const own = new URL(req.url);
+  const host = first(req.headers.get("x-forwarded-host")) ?? first(req.headers.get("host")) ?? own.host;
+  const proto = first(req.headers.get("x-forwarded-proto")) ?? own.protocol.replace(":", "");
+  const isLoopback = /^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:\d+)?$/.test(host);
+  const configured = process.env.APP_PUBLIC_URL;
+  if (isLoopback && !req.headers.get("x-forwarded-host") && configured) {
+    try { return new URL(path, configured); } catch { /* cae al host recibido */ }
+  }
+  return new URL(path, `${proto}://${host}`);
+}
