@@ -77,4 +77,8 @@ export class CatalogController {
   create(@Ctx() ctx: RequestContext, @Body(new ZodPipe(ProductInput)) b: ProductInput) { return this.products.create(ctx, b); }
   @Patch("products/:id") @RequirePermission("catalog.manage")
   update(@Ctx() ctx: RequestContext, @Param("id", uuid) id: string, @Body(new ZodPipe(ProductPatch)) b: ProductPatch) { return this.products.update(ctx, id, b); }
+  @Delete("products/:id") @HttpCode(204) @RequirePermission("catalog.manage")
+  async removeProduct(@Ctx() ctx: RequestContext, @Param("id", uuid) id: string) {
+    await this.images.purge(ctx, await this.products.remove(ctx, id));
+  }
 }

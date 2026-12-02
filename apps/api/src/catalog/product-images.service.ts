@@ -124,4 +124,16 @@ export class ProductImagesService {
     const creds = await this.integrations.creds(ctx);
     if (creds) await destroy(creds, publicId, this.integrations.fetchFn);
   }
+
+  /** Borra los archivos de fotos de un producto ya eliminado (mejor esfuerzo: la fila ya no existe). */
+  async purge(ctx: RequestContext, publicIds: string[]): Promise<void> {
+    if (!publicIds.length) return;
+    const creds = publicIds.some((p) => !p.startsWith("local/")) ? await this.integrations.creds(ctx) : null;
+    for (const id of publicIds) {
+      try {
+        if (id.startsWith("local/")) await removeStored(ctx.auth.tenantId, id.slice(6));
+        else if (creds) await destroy(creds, id, this.integrations.fetchFn);
+      } catch { /* un archivo huérfano no afecta al sistema */ }
+    }
+  }
 }

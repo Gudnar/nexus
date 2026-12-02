@@ -104,6 +104,31 @@ export class ProductsService {
     }
   }
 
+  /**
+   * Elimina el producto con sus códigos de barras, conversiones y fotos. Si ya tiene historia (stock, compras, ventas, precios…)
+   * la base lo impide por las llaves foráneas: se responde 409 y se sugiere desactivarlo. Devuelve las fotos para limpiar su archivo.
+   */
+  async remove(ctx: RequestContext, id: string): Promise<string[]> {
+    try {
+      return await ctx.run(async (tx) => {
+        const p = await tx.product.findUnique({ where: { id }, include: { images: { select: { publicId: true } } } });
+        if (!p) throw notFound("Producto");
+        await tx.product.delete({ where: { id } });
+        await writeAudit(tx, ctx.auth.tenantId, {
+          action: "product.deleted", entityType: "product", entityId: id, actorUserId: ctx.auth.userId,
+          before: { code: p.code, name: p.name, kind: p.kind, status: p.status },
+        });
+        return p.images.map((i) => i.publicId);
+      });
+    } catch (e) {
+      const code = (e as { code?: string })?.code;
+      if (code === "P2003" || code === "P2014") {
+        throw conflict("PRODUCT_IN_USE", "El producto tiene movimientos, compras, ventas o precios y no se puede eliminar. Desactívalo para que no se use más.");
+      }
+      throw e;
+    }
+  }
+
   update(ctx: RequestContext, id: string, patch: ProductPatch): Promise<ProductDetail> {
     return ctx.run((tx) => this.updateTx(tx, ctx, id, patch));
   }

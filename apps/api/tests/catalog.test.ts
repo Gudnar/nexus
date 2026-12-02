@@ -16,7 +16,7 @@ before(async () => {
 });
 after(teardown);
 
-type M = "GET" | "POST" | "PATCH";
+type M = "GET" | "POST" | "PATCH" | "DELETE";
 const api = (token: string, method: M, url: string, body?: unknown) => call(method, `/api/v1${url}`, { token, body });
 const product = (over: object = {}) => ({ name: "Producto de prueba", baseUnitId: units["UND"], ...over });
 
@@ -130,6 +130,29 @@ describe("productos", () => {
     const b = await api(admin, "POST", "/catalog/products", product({ name: "Auto 2", code: "" }));
     assert.match(a.json.code, /^P-\d{6}$/);
     assert.equal(Number(b.json.code.slice(2)), Number(a.json.code.slice(2)) + 1);
+  });
+
+  it("elimina un producto sin historia; con historia responde 409 y exige permiso", async () => {
+    const p = await api(admin, "POST", "/catalog/products", product({ code: "del-1", name: "Para borrar", barcodes: [{ barcode: "7790001112223" }] }));
+    assert.equal(p.status, 201, JSON.stringify(p.json));
+    assert.equal((await api(cashier, "DELETE", `/catalog/products/${p.json.id}`)).status, 403);
+    assert.equal((await api(adminB, "DELETE", `/catalog/products/${p.json.id}`)).status, 404, "otra empresa no lo ve");
+    assert.equal((await api(admin, "DELETE", `/catalog/products/${p.json.id}`)).status, 204);
+    assert.equal((await api(admin, "GET", `/catalog/products/${p.json.id}`)).status, 404);
+    assert.equal((await api(admin, "DELETE", `/catalog/products/${p.json.id}`)).status, 404);
+    // el código queda libre de nuevo
+    assert.equal((await api(admin, "POST", "/catalog/products", product({ code: "del-1" }))).status, 201);
+
+    // con historia (aquí, un saldo de stock) la base lo impide
+    const used = await api(admin, "POST", "/catalog/products", product({ code: "del-2", name: "Con historia" }));
+    const wh = await api(admin, "POST", "/inventory/warehouses", { branchId: world.a1, code: "WDEL", name: "Almacén de prueba" });
+    assert.equal(wh.status, 201, JSON.stringify(wh.json));
+    const adj = await api(admin, "POST", "/inventory/adjustments", { warehouseId: wh.json.id, reason: "Carga", lines: [{ productId: used.json.id, quantity: 3, unitCost: 5 }] });
+    assert.equal(adj.status, 201, JSON.stringify(adj.json));
+    const r = await api(admin, "DELETE", `/catalog/products/${used.json.id}`);
+    assert.equal(r.status, 409);
+    assert.equal(r.json.code, "PRODUCT_IN_USE");
+    assert.equal((await api(admin, "GET", `/catalog/products/${used.json.id}`)).status, 200);
   });
 
   it("el correlativo automático salta códigos manuales ya usados", async () => {

@@ -41,6 +41,7 @@ export function ProductsManager({ list, categories, brands, units, taxProfiles, 
   const [editing, setEditing] = useState<ProductDetail | "new" | null>(null);
   const [creatingVariants, setCreatingVariants] = useState(false);
   const [loadingId, setLoadingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const applyFilters = (e: FormEvent<HTMLFormElement>) => {
@@ -59,6 +60,16 @@ export function ProductsManager({ list, categories, brands, units, taxProfiles, 
     qs.set("cursor", cursor);
     return `/productos?${qs}`;
   };
+
+  async function remove(p: { id: string; code: string; name: string }) {
+    if (!window.confirm(`¿Eliminar el producto ${p.code} · ${p.name}? Se borran también sus fotos, códigos de barras y conversiones. No se puede deshacer.`)) return;
+    setDeletingId(p.id);
+    setError(null);
+    const r = await bff(`/bff/api/catalog/products/${p.id}`, "DELETE");
+    setDeletingId(null);
+    if (r.ok) router.refresh();
+    else setError(r.status === 409 ? "Este producto ya tiene movimientos, compras, ventas o precios y no se puede eliminar. Edítalo y desmarca «Activo» para dejar de usarlo." : errorText(r));
+  }
 
   async function open(id: string) {
     setLoadingId(id);
@@ -158,9 +169,14 @@ export function ProductsManager({ list, categories, brands, units, taxProfiles, 
                     <td className="px-3"><StatusBadge tone={p.status === "ACTIVE" ? "success" : "neutral"}>{p.status === "ACTIVE" ? "Activo" : "Inactivo"}</StatusBadge></td>
                     {canManage && (
                       <td className="px-5 text-right">
-                        <button className={`${btnSecondary} h-8 px-3`} onClick={() => open(p.id)} disabled={loadingId === p.id}>
-                          {loadingId === p.id && <Loader2 className="size-3.5 animate-spin" aria-hidden />} Editar
-                        </button>
+                        <span className="inline-flex gap-2">
+                          <button className={`${btnSecondary} h-8 px-3`} onClick={() => open(p.id)} disabled={loadingId === p.id || deletingId === p.id}>
+                            {loadingId === p.id && <Loader2 className="size-3.5 animate-spin" aria-hidden />} Editar
+                          </button>
+                          <button className={`${btnSecondary} h-8 px-2.5 text-danger`} onClick={() => remove(p)} disabled={deletingId === p.id || loadingId === p.id} aria-label={`Eliminar ${p.name}`} title="Eliminar">
+                            {deletingId === p.id ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Trash2 className="size-3.5" aria-hidden />}
+                          </button>
+                        </span>
                       </td>
                     )}
                   </tr>
