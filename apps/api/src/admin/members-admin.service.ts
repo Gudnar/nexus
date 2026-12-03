@@ -1,3 +1,4 @@
+import { effectiveIdle } from "../access/idle";
 import { Inject, Injectable } from "@nestjs/common";
 import type { InvitationSummary, PasswordResetLinkResult, InviteUserRequest, MemberSummary, UpdateMemberRequest } from "@erp/contracts";
 import { uuidv7, writeAudit, type Tx } from "@erp/db";
@@ -21,10 +22,10 @@ async function loadMembers(tx: Tx, where: object) {
     where,
     orderBy: [{ createdAt: "asc" }],
     select: {
-      id: true, userId: true, status: true, allBranches: true,
+      id: true, userId: true, status: true, allBranches: true, idleTimeoutMinutes: true,
       schedule: { select: { id: true, name: true } },
       user: { select: { name: true, email: true, username: true, mfaEnabled: true } },
-      roles: { select: { role: { select: { id: true, code: true, name: true } } } },
+      roles: { select: { role: { select: { id: true, code: true, name: true, idleTimeoutMinutes: true } } } },
       branchAccesses: { select: { branchId: true, accessLevel: true, branch: { select: { code: true } } } },
     },
   });
@@ -37,13 +38,15 @@ const toSummary = (m: MemberRow, youId: string): MemberSummary => ({
   email: m.user.email,
   username: m.user.username,
   status: m.status,
-  role: m.roles[0]?.role ?? null,
+  role: m.roles[0] ? { id: m.roles[0].role.id, code: m.roles[0].role.code, name: m.roles[0].role.name } : null,
   allBranches: m.allBranches,
   branches: m.branchAccesses
     .map((a) => ({ branchId: a.branchId, code: a.branch.code, accessLevel: a.accessLevel }))
     .sort((a, b) => a.code.localeCompare(b.code)),
   mfaEnabled: m.user.mfaEnabled,
   schedule: m.schedule,
+  idleTimeoutMinutes: m.idleTimeoutMinutes,
+  effectiveIdleMinutes: effectiveIdle(m.idleTimeoutMinutes, m.roles.map((r) => r.role.idleTimeoutMinutes)),
   isYou: m.userId === youId,
 });
 
@@ -97,6 +100,10 @@ export class MembersAdminService {
       if (req.scheduleId !== undefined) {
         if (req.scheduleId !== null && !(await tx.userSchedule.findUnique({ where: { id: req.scheduleId }, select: { id: true } }))) throw notFound("Horario");
         await tx.membership.update({ where: { id: membershipId }, data: { scheduleId: req.scheduleId } });
+      }
+
+      if (req.idleTimeoutMinutes !== undefined) {
+        await tx.membership.update({ where: { id: membershipId }, data: { idleTimeoutMinutes: req.idleTimeoutMinutes } });
       }
 
       if (req.status !== undefined && req.status !== target.status) {

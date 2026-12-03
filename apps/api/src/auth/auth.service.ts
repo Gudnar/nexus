@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { idleMinutesFor, isIdleExpired } from "../access/idle";
 import { Inject, Injectable, UnauthorizedException } from "@nestjs/common";
 import type { LoginRequest, MfaChallengeResponse, TokenResponse } from "@erp/contracts";
 import { assertUuid, uuidv7, withTenant, withUserContext, writeAudit } from "@erp/db";
@@ -160,11 +161,17 @@ export class AuthService {
 
     await this.schedules.assertAllowed(session.tenantId, membership.id);
 
+    // Inactividad: si estuvo ausente más de lo permitido, la sesión ya no se renueva.
+    if (isIdleExpired(session.lastActivityAt, await idleMinutesFor(this.db, session.tenantId, membership.id))) {
+      await this.db.session.update({ where: { id: session.id }, data: { revokedAt: new Date() } });
+      throw invalidSession();
+    }
+
     // Rotación atómica: solo prospera si el hash sigue siendo el presentado.
     const newSecret = randomBytes(32).toString("base64url");
     const rotated = await this.db.session.updateMany({
       where: { id: session.id, refreshTokenHash: session.refreshTokenHash, revokedAt: null },
-      data: { refreshTokenHash: sha256(newSecret), ip: meta.ip ?? session.ip, userAgent: meta.userAgent ?? session.userAgent },
+      data: { refreshTokenHash: sha256(newSecret), lastActivityAt: new Date(), ip: meta.ip ?? session.ip, userAgent: meta.userAgent ?? session.userAgent },
     });
     if (rotated.count !== 1) return this.reuseDetected(session.userId);
 

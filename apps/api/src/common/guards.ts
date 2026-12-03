@@ -3,6 +3,7 @@ import {
 } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import { AccessScheduleService } from "../access/access-schedule.service";
+import { ACTIVITY_GRANULARITY_MS, idleMinutesFor, isIdleExpired } from "../access/idle";
 import { TokenService } from "../auth/token.service";
 import { DB, type Db } from "../db";
 import { type AppRequest, PERMISSIONS_KEY, PUBLIC_KEY } from "./decorators";
@@ -34,9 +35,21 @@ export class AuthGuard implements CanActivate {
 
     const session = await this.db.session.findFirst({
       where: { id: claims.sessionId, userId: claims.userId, tenantId: claims.tenantId, revokedAt: null, expiresAt: { gt: new Date() } },
-      select: { id: true },
+      select: { id: true, lastActivityAt: true },
     });
     if (!session) throw unauthorized();
+
+    // Inactividad: si pasó más tiempo del permitido para este usuario, la sesión se cierra; si no, se anota la actividad.
+    const now = Date.now();
+    const idle = await idleMinutesFor(this.db, claims.tenantId, claims.membershipId);
+    if (isIdleExpired(session.lastActivityAt, idle, now)) {
+      await this.db.session.updateMany({ where: { id: session.id, revokedAt: null }, data: { revokedAt: new Date(now) } });
+      throw unauthorized();
+    }
+    if (now - session.lastActivityAt.getTime() > ACTIVITY_GRANULARITY_MS) {
+      await this.db.session.update({ where: { id: session.id }, data: { lastActivityAt: new Date(now) } });
+    }
+
     await this.schedules.assertAllowed(claims.tenantId, claims.membershipId);
 
     req.ctx = new RequestContext(this.db, claims, req.headers);

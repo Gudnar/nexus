@@ -290,10 +290,15 @@ export const InviteUserRequest = BranchAccessInput.extend({
 });
 export type InviteUserRequest = z.infer<typeof InviteUserRequest>;
 
+/** Minutos de inactividad (1 min a 24 h). */
+export const IdleMinutes = z.number().int().min(1).max(1440);
+
 export const UpdateMemberRequest = z.object({
   roleId: Uuid.optional(),
   /** null = sin restricción horaria. */
   scheduleId: Uuid.nullable().optional(),
+  /** Minutos de inactividad antes de cerrar la sesión de este usuario (1–1440). null = según sus roles. */
+  idleTimeoutMinutes: IdleMinutes.nullable().optional(),
   status: z.enum(["ACTIVE", "SUSPENDED"]).optional(),
   allBranches: z.boolean().optional(),
   branches: z.array(z.object({ branchId: Uuid, accessLevel: AccessLevel.default("OPERATE") })).max(200).optional(),
@@ -312,6 +317,9 @@ export const MemberSummary = z.object({
   branches: z.array(z.object({ branchId: Uuid, code: z.string(), accessLevel: AccessLevel })),
   mfaEnabled: z.boolean(),
   schedule: z.object({ id: Uuid, name: z.string() }).nullable(),
+  /** Inactividad propia (null = según roles) y la que realmente rige (la propia, o la del rol más estricto; null = sin límite). */
+  idleTimeoutMinutes: z.number().int().nullable(),
+  effectiveIdleMinutes: z.number().int().nullable(),
   isYou: z.boolean(),
 });
 export type MemberSummary = z.infer<typeof MemberSummary>;
@@ -331,6 +339,8 @@ export type InvitationSummary = z.infer<typeof InvitationSummary>;
 export const RoleInput = z.object({
   name: z.string().trim().min(2).max(60),
   permissions: z.array(z.string().min(3).max(80)).max(200),
+  /** Minutos de inactividad antes de cerrar la sesión de quienes tienen este rol (1–1440). null = sin límite. */
+  idleTimeoutMinutes: IdleMinutes.nullable().optional(),
 });
 export type RoleInput = z.infer<typeof RoleInput>;
 export const RolePatch = RoleInput.partial();
@@ -343,6 +353,7 @@ export const RoleSummary = z.object({
   isSystemTemplate: z.boolean(),
   permissions: z.array(z.string()),
   members: z.number().int(),
+  idleTimeoutMinutes: z.number().int().nullable(),
 });
 export type RoleSummary = z.infer<typeof RoleSummary>;
 

@@ -316,6 +316,7 @@ model Session {
   expiresAt        DateTime  @map("expires_at")
   revokedAt        DateTime? @map("revoked_at")
   createdAt        DateTime  @default(now()) @map("created_at")
+  lastActivityAt   DateTime  @default(now()) @map("last_activity_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -429,6 +430,8 @@ model Membership {
   defaultBranchId String?          @map("default_branch_id") @db.Uuid
   /// Horario de acceso (null = sin restricción horaria).
   scheduleId      String?          @map("schedule_id") @db.Uuid
+  /// Minutos de inactividad antes de cerrar la sesión; null = según sus roles.
+  idleTimeoutMinutes Int?          @map("idle_timeout_minutes")
   createdAt       DateTime         @default(now()) @map("created_at")
   updatedAt       DateTime         @updatedAt @map("updated_at")
 
@@ -452,6 +455,8 @@ model Role {
   code             String
   name             String
   isSystemTemplate Boolean  @default(false) @map("is_system_template")
+  /// Minutos de inactividad antes de cerrar la sesión de quienes tienen este rol; null = sin límite.
+  idleTimeoutMinutes Int?   @map("idle_timeout_minutes")
   createdAt        DateTime @default(now()) @map("created_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)

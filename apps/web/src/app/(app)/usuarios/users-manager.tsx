@@ -1,5 +1,6 @@
 "use client";
 
+import { formatIdle, IdleField, idleText, parseIdle } from "./idle-field";
 import type { BranchDetail, InvitationSummary, MemberSummary, PasswordResetLinkResult, RoleSummary, ScheduleSummary } from "@erp/contracts";
 import { Loader2, MailPlus, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -129,6 +130,7 @@ export function UsersManager({ members, invitations, roles, branches, schedules,
                           <StatusBadge tone={m.status === "ACTIVE" ? "success" : "warning"}>{STATUS_LABELS[m.status]}</StatusBadge>
                           {m.mfaEnabled && <StatusBadge tone="info">MFA</StatusBadge>}
                           {m.schedule && <StatusBadge tone="warning">Horario: {m.schedule.name}</StatusBadge>}
+                          {m.effectiveIdleMinutes != null && <StatusBadge tone="neutral">Inactividad: {formatIdle(m.effectiveIdleMinutes)}</StatusBadge>}
                         </span>
                       </td>
                       {canManage && (
@@ -275,6 +277,7 @@ function EditForm({
 }: { member: MemberSummary; roles: RoleSummary[]; branches: BranchDetail[]; schedules: ScheduleSummary[]; canGrantAll: boolean; onDone: () => void; onCancel: () => void }) {
   const [roleId, setRoleId] = useState(member.role?.id ?? "");
   const [scheduleId, setScheduleId] = useState(member.schedule?.id ?? "");
+  const [idle, setIdle] = useState(idleText(member.idleTimeoutMinutes));
   const [access, setAccess] = useState<AccessValue>(initialAccess(member));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -286,8 +289,11 @@ function EditForm({
     setError(null);
     const payload = toAccessPayload(access);
     if (!payload.allBranches && payload.branches.length === 0) return setError("Elige al menos una sucursal o acceso a todas.");
+    const idleMinutes = parseIdle(idle);
+    if (Number.isNaN(idleMinutes)) return setError("La inactividad debe ser un número entero de minutos entre 1 y 1440.");
     setBusy(true);
     const r = await bff(`/bff/api/admin/users/${member.membershipId}`, "PATCH", {
+      ...(idleMinutes !== member.idleTimeoutMinutes ? { idleTimeoutMinutes: idleMinutes } : {}),
       ...(roleId && roleId !== member.role?.id ? { roleId } : {}), ...payload,
       ...(scheduleId !== (member.schedule?.id ?? "") ? { scheduleId: scheduleId || null } : {}),
     });
@@ -310,6 +316,9 @@ function EditForm({
           {schedules.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
       </Field>
+      <IdleField value={idle} onChange={setIdle}
+        emptyLabel={member.effectiveIdleMinutes != null ? `Según su rol: ${formatIdle(member.effectiveIdleMinutes)}` : "Según su rol (sin límite)"}
+        hint="Vacío = rige el tiempo de su rol. Un valor aquí tiene prioridad sobre el del rol." />
       <BranchAccessPicker branches={branches} value={access} onChange={setAccess} canGrantAll={canGrantAll} />
       {error && <p role="alert" className="rounded-lg bg-danger-soft px-3.5 py-2.5 text-[13px] text-danger">{error}</p>}
       <div className="flex justify-end gap-2">

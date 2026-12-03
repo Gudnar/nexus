@@ -1,5 +1,6 @@
 "use client";
 
+import { IdleField, idleText, parseIdle } from "../idle-field";
 import type { PermissionInfo, RoleSummary } from "@erp/contracts";
 import { Loader2, Lock, Plus, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -75,6 +76,7 @@ function RoleEditor({
 }) {
   const [name, setName] = useState(role?.name ?? "");
   const [perms, setPerms] = useState<Set<string>>(new Set(role?.permissions ?? []));
+  const [idle, setIdle] = useState(idleText(role?.idleTimeoutMinutes));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -90,7 +92,9 @@ function RoleEditor({
     setBusy(true);
     setError(null);
     setSaved(false);
-    const body = { name, permissions: [...perms] };
+    const idleMinutes = parseIdle(idle);
+    if (Number.isNaN(idleMinutes)) { setBusy(false); return setError("La inactividad debe ser un número entero de minutos entre 1 y 1440."); }
+    const body = { name, permissions: [...perms], idleTimeoutMinutes: idleMinutes };
     const r = role ? await bff<{ id: string }>(`/bff/api/admin/roles/${role.id}`, "PATCH", body) : await bff<{ id: string }>("/bff/api/admin/roles", "POST", body);
     setBusy(false);
     if (r.ok) { setSaved(true); onSaved(role ? undefined : r.data.id); }
@@ -119,6 +123,11 @@ function RoleEditor({
             {role?.isSystemTemplate && <StatusBadge tone="info">Rol base</StatusBadge>}
             {readOnly && <StatusBadge tone="warning"><span className="inline-flex items-center gap-1"><Lock className="size-3" aria-hidden /> Solo lectura</span></StatusBadge>}
           </div>
+        </div>
+
+        <div className="max-w-sm">
+          <IdleField value={idle} onChange={setIdle} emptyLabel="Sin límite" disabled={readOnly}
+            hint="Si la persona no hace nada durante este tiempo, se cierra su sesión. Un usuario puede tener su propio valor; si tiene varios roles rige el más corto." />
         </div>
 
         {outranked && (
