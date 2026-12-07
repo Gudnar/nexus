@@ -14,7 +14,7 @@ async function load<T>(path: string): Promise<T | null> {
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
   const info = await load<StoreInfo>(encodeURIComponent(slug));
-  return info ? { title: { absolute: info.title }, description: info.tagline || `Catálogo de ${info.company}` } : { title: { absolute: "Tienda" } };
+  return info ? { title: { absolute: info.title }, description: info.tagline || `Catálogo de ${info.company}`, ...(info.logoUrl ? { icons: { icon: info.logoUrl } } : {}) } : { title: { absolute: "Tienda" } };
 }
 
 export default async function StorePage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<{ q?: string; c?: string; cursor?: string }> }) {

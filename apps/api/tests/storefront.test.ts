@@ -54,6 +54,35 @@ describe("ajustes de la tienda", () => {
   });
 });
 
+describe("apariencia: logo, color y banner", () => {
+  // PNG mínimo válido de 1×1 píxel.
+  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+  it("sube un logo, solo imágenes reales, y solo permisos de ajustes", async () => {
+    assert.equal((await api(cashier, "POST", "/storefront/assets", { kind: "logo", contentBase64: PNG })).status, 403);
+    assert.equal((await api(admin, "POST", "/storefront/assets", { kind: "logo", contentBase64: Buffer.from("<svg onload=alert(1)></svg>").toString("base64") })).status, 400, "no acepta SVG");
+    assert.equal((await api(admin, "POST", "/storefront/assets", { kind: "otro", contentBase64: PNG })).status, 400);
+    const up = await api(admin, "POST", "/storefront/assets", { kind: "logo", fileName: "logo.png", contentBase64: PNG });
+    assert.equal(up.status, 200, JSON.stringify(up.json));
+    assert.match(up.json.url, new RegExp("^/media/" + world.tenantA + "/[0-9a-f-]{36}\.png$"));
+    const saved = await api(admin, "PUT", "/storefront/settings", settings({ logoUrl: up.json.url, brandColor: "#0b7a5e", bannerTitle: "Todo para tu mueble", bannerBadge: "20% Dscto." }));
+    assert.equal(saved.status, 200, JSON.stringify(saved.json));
+    const info = (await pub("GET", "/empresa-a")).json;
+    assert.equal(info.logoUrl, up.json.url);
+    assert.equal(info.brandColor, "#0b7a5e");
+    assert.equal(info.bannerBadge, "20% Dscto.");
+    assert.ok(info.branches.length >= 1, "las sucursales son puntos de retiro");
+    const img = await call("GET", "/api/v1/public" + up.json.url);
+    assert.equal(img.status, 200);
+    assert.equal(img.type.startsWith("image/png"), true);
+  });
+
+  it("rechaza imágenes de otra empresa y colores inválidos", async () => {
+    assert.equal((await api(admin, "PUT", "/storefront/settings", settings({ logoUrl: "/media/" + world.tenantB + "/01a251ab-9b81-7b25-8676-549daffa974c.png" }))).status, 400);
+    assert.equal((await api(admin, "PUT", "/storefront/settings", settings({ logoUrl: "https://evil.example/x.png" }))).status, 400);
+    assert.equal((await api(admin, "PUT", "/storefront/settings", settings({ brandColor: "rojo" }))).status, 400);
+  });
+});
+
 describe("catálogo público", () => {
   it("muestra lo que tiene precio y stock, con categorías y sin datos internos", async () => {
     const info = await pub("GET", "/empresa-a");
@@ -131,6 +160,19 @@ describe("pedidos desde la tienda", () => {
     const short = await pub("POST", "/empresa-a/orders", order([{ productId: P2, quantity: 99 }]));
     assert.equal(short.status, 409);
     assert.match(short.json.errors[0], /Bisagra: solo hay 4 disponible/, "un pedido web no reserva stock: queda lo físico");
+  });
+
+  it("guarda el punto de retiro y la ubicación compartida", async () => {
+    const a = await pub("POST", "/empresa-a/orders", order([{ productId: P2, quantity: 1 }], { pickupPoint: "Sucursal Central" }));
+    assert.equal(a.status, 201, JSON.stringify(a.json));
+    assert.match(new URL(a.json.whatsappUrl).searchParams.get("text")!, /Retiro en tienda: Sucursal Central/);
+    const b = await pub("POST", "/empresa-a/orders", order([{ productId: P2, quantity: 1 }], { deliveryMethod: "DELIVERY", address: "Av. Siempre Viva 742", location: { lat: -19.0196, lng: -65.2619 } }));
+    assert.equal(b.status, 201, JSON.stringify(b.json));
+    assert.match(new URL(b.json.whatsappUrl).searchParams.get("text")!, /maps\.google\.com\/\?q=-19\.019600,-65\.261900/);
+    assert.equal((await pub("POST", "/empresa-a/orders", order([{ productId: P2, quantity: 1 }], { location: { lat: 200, lng: 0 } }))).status, 400);
+    const list = (await api(admin, "GET", "/storefront/orders")).json;
+    assert.ok(list.some((o: { notes: string | null }) => o.notes?.includes("Retira en: Sucursal Central")));
+    assert.ok(list.some((o: { notes: string | null }) => o.notes?.includes("Ubicación: https://maps.google.com/?q=-19.019600,-65.261900")));
   });
 
   it("frena el abuso por teléfono", async () => {

@@ -1,9 +1,10 @@
 import { HttpException, HttpStatus, Inject, Injectable } from "@nestjs/common";
 import {
-  StorefrontSettings, type StoreCatalogQuery, type StoreInfo, type StoreOrderInput, type StoreOrderResult, type StoreProduct, type WebOrderStatus, type WebOrderView,
+  StorefrontSettings, type StoreAssetUpload, type StoreCatalogQuery, type StoreInfo, type StoreOrderInput, type StoreOrderResult, type StoreProduct, type WebOrderStatus, type WebOrderView,
 } from "@erp/contracts";
 import { Prisma, nextSequenceNumber, uuidv7, withTenant, writeAudit, type Tx } from "@erp/db";
 import { badRequest, conflict, notFound } from "../admin/actor";
+import { MAX_UPLOAD_BYTES, saveFile, sniffImage } from "../media/media.store";
 import type { RequestContext } from "../common/request-context";
 import { DB, type Db } from "../db";
 import { thumbOf } from "../integrations/cloudinary.client";
@@ -15,6 +16,7 @@ const KEY = "storefront";
 const D = (v: Prisma.Decimal.Value) => new Prisma.Decimal(v);
 const DEFAULTS: StorefrontSettings = {
   enabled: false, title: "Tienda", tagline: "", whatsapp: "00000000", priceListId: null, warehouseIds: [], showStock: false, onlyInStock: true, pickupAddress: "", deliveryNote: "",
+  logoUrl: null, brandColor: "#2563eb", bannerTitle: "", bannerText: "", bannerBadge: "", bannerImageUrl: null,
 };
 
 interface Resolved { tenantId: string; company: string; settings: StorefrontSettings }
@@ -35,6 +37,9 @@ export class StorefrontService {
   }
 
   async setSettings(ctx: RequestContext, input: StorefrontSettings): Promise<StorefrontSettings> {
+    for (const u of [input.logoUrl, input.bannerImageUrl]) {
+      if (u && !u.startsWith(`/media/${ctx.auth.tenantId}/`)) throw badRequest("IMAGE_INVALID", "La imagen no pertenece a tu empresa.");
+    }
     return ctx.run(async (tx) => {
       if (input.priceListId && !(await tx.priceList.findFirst({ where: { id: input.priceListId, status: "ACTIVE" }, select: { id: true } }))) throw notFound("Lista de precios");
       if (input.warehouseIds.length) {
@@ -48,6 +53,19 @@ export class StorefrontService {
       await writeAudit(tx, ctx.auth.tenantId, { action: "storefront.settings_changed", entityType: "tenant_setting", entityId: KEY, actorUserId: ctx.auth.userId, after: { enabled: input.enabled, title: input.title } });
       return input;
     });
+  }
+
+  /** Guarda el logo o la imagen del banner en el servidor y devuelve su ruta pública. */
+  async uploadAsset(ctx: RequestContext, input: StoreAssetUpload): Promise<{ url: string }> {
+    const data = Buffer.from(input.contentBase64, "base64");
+    if (data.length === 0) throw badRequest("IMAGE_INVALID", "El archivo está vacío.");
+    if (data.length > MAX_UPLOAD_BYTES) throw badRequest("IMAGE_TOO_BIG", "La imagen supera los 5 MB.");
+    const kind = sniffImage(data);
+    if (!kind) throw badRequest("IMAGE_INVALID", "El archivo no es una imagen JPG, PNG, WebP o GIF.");
+    const file = `${uuidv7()}.${kind.ext}`;
+    await saveFile(ctx.auth.tenantId, file, data);
+    await ctx.run((tx) => writeAudit(tx, ctx.auth.tenantId, { action: "storefront.asset_uploaded", entityType: "tenant_setting", entityId: KEY, actorUserId: ctx.auth.userId, after: { kind: input.kind, bytes: data.length } }));
+    return { url: `/media/${ctx.auth.tenantId}/${file}` };
   }
 
   private async readSettings(tx: Tx): Promise<StorefrontSettings> {
@@ -98,6 +116,9 @@ export class StorefrontService {
       return {
         title: r.settings.title, tagline: r.settings.tagline, whatsapp: r.settings.whatsapp, currency: list.currency, pickupAddress: r.settings.pickupAddress,
         deliveryNote: r.settings.deliveryNote, showStock: r.settings.showStock, company: r.company,
+        logoUrl: r.settings.logoUrl, brandColor: r.settings.brandColor, bannerTitle: r.settings.bannerTitle, bannerText: r.settings.bannerText,
+        bannerBadge: r.settings.bannerBadge, bannerImageUrl: r.settings.bannerImageUrl,
+        branches: await tx.branch.findMany({ where: { status: "ACTIVE" }, orderBy: [{ isMain: "desc" }, { name: "asc" }], select: { id: true, name: true, address: true } }),
         categories: cats.map((c) => ({ id: c.id, name: c.name, parentId: c.parentId, products: total.get(c.id) ?? 0 })).filter((c) => c.products > 0),
       };
     });
@@ -188,10 +209,12 @@ export class StorefrontService {
         await tx.sequence.create({ data: { id: uuidv7(), tenantId: r.tenantId, branchId: null, documentType: "WEB_ORDER", prefix: "WEB-", padding: 6 } });
       }
       const code = (await nextSequenceNumber(tx, "WEB_ORDER")).formatted;
+      const maps = input.location ? `https://maps.google.com/?q=${input.location.lat.toFixed(6)},${input.location.lng.toFixed(6)}` : null;
+      const extras = [input.deliveryMethod === "PICKUP" && input.pickupPoint ? `Retira en: ${input.pickupPoint}` : null, maps ? `Ubicación: ${maps}` : null, input.notes || null].filter((x): x is string => !!x);
       await tx.webOrder.create({
         data: {
           id: uuidv7(), tenantId: r.tenantId, code, customerName: input.customerName, phone: input.phone, email: input.email || null, deliveryMethod: input.deliveryMethod,
-          address: input.deliveryMethod === "DELIVERY" ? input.address ?? null : null, notes: input.notes || null, lines: lines as unknown as Prisma.InputJsonValue, total,
+          address: input.deliveryMethod === "DELIVERY" ? input.address ?? null : null, notes: extras.join(" · ") || null, lines: lines as unknown as Prisma.InputJsonValue, total,
         },
       });
       const money = (v: Prisma.Decimal.Value) => D(v).toFixed(2);
@@ -199,7 +222,7 @@ export class StorefrontService {
         `Hola, quiero hacer este pedido (${code}):`,
         ...lines.map((l) => `• ${l.quantity} × ${l.name} — Bs ${money(l.total)}`),
         `Total: Bs ${money(total)}`,
-        input.deliveryMethod === "DELIVERY" ? `Entrega a domicilio: ${input.address}` : "Retiro en tienda",
+        input.deliveryMethod === "DELIVERY" ? `Entrega a domicilio: ${input.address}${maps ? `\nUbicación: ${maps}` : ""}` : `Retiro en tienda${input.pickupPoint ? `: ${input.pickupPoint}` : ""}`,
         `A nombre de: ${input.customerName} (${input.phone})`,
         ...(input.notes ? [`Nota: ${input.notes}`] : []),
       ].join("\n");

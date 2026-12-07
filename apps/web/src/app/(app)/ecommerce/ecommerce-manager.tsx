@@ -163,6 +163,29 @@ function Settings({ slug, initial, lists, warehouses, canEdit }: { slug: string;
           <Field label="Aviso de entregas (opcional)" hint="Ej.: Entregas en Sucre de lunes a sábado."><input className={inputCls} value={v.deliveryNote} onChange={(e) => set("deliveryNote", e.target.value)} maxLength={300} disabled={!canEdit} /></Field>
         </div>
 
+        <fieldset className="grid gap-4 rounded-lg border border-line p-4">
+          <legend className="px-1 text-[13px] font-semibold text-ink">Apariencia</legend>
+          <div className="grid gap-4 md:grid-cols-2">
+            <ImagePicker label="Logo de la empresa" hint="Se muestra en la cabecera de la tienda. Mejor PNG con fondo transparente." url={v.logoUrl} kind="logo" disabled={!canEdit} onChange={(u) => set("logoUrl", u)} round />
+            <Field label="Color principal" hint="Botones, precios y acentos de la tienda.">
+              <span className="flex items-center gap-2">
+                <input type="color" className="h-10 w-14 cursor-pointer rounded-md border border-line-strong bg-surface p-1" value={v.brandColor} onChange={(e) => set("brandColor", e.target.value)} disabled={!canEdit} aria-label="Color principal" />
+                <input className={inputCls} value={v.brandColor} onChange={(e) => set("brandColor", e.target.value)} maxLength={7} pattern="#[0-9a-fA-F]{6}" disabled={!canEdit} aria-label="Código del color" />
+              </span>
+            </Field>
+            <Field label="Título del banner (opcional)" hint="Si lo dejas vacío usa «Bienvenido a …».">
+              <input className={inputCls} value={v.bannerTitle} onChange={(e) => set("bannerTitle", e.target.value)} maxLength={60} placeholder="Ej.: Todo para tu mueble" disabled={!canEdit} />
+            </Field>
+            <Field label="Texto del banner (opcional)">
+              <input className={inputCls} value={v.bannerText} onChange={(e) => set("bannerText", e.target.value)} maxLength={120} placeholder="Ej.: Calidad, precio y confianza" disabled={!canEdit} />
+            </Field>
+            <Field label="Sello del banner (opcional)" hint="Ej.: «20% Dscto.». Vacío = sin sello.">
+              <input className={inputCls} value={v.bannerBadge} onChange={(e) => set("bannerBadge", e.target.value)} maxLength={20} disabled={!canEdit} />
+            </Field>
+            <ImagePicker label="Imagen del banner (opcional)" hint="Una foto o ilustración que acompaña el título." url={v.bannerImageUrl} kind="banner" disabled={!canEdit} onChange={(u) => set("bannerImageUrl", u)} />
+          </div>
+        </fieldset>
+
         <fieldset className="grid gap-2">
           <legend className="mb-1 text-xs font-medium text-ink-2">Stock que cuenta para la tienda</legend>
           {warehouses.length === 0 ? <p className="text-[13px] text-ink-2">No hay almacenes activos.</p> : (
@@ -183,5 +206,52 @@ function Settings({ slug, initial, lists, warehouses, canEdit }: { slug: string;
         {canEdit && <div className="flex justify-end"><button className={btnPrimary} disabled={busy}>{busy && <Loader2 className="size-4 animate-spin" aria-hidden />} Guardar</button></div>}
       </form>
     </Card>
+  );
+}
+
+/** Sube una imagen al servidor (logo o banner de la tienda) y devuelve su ruta pública. */
+function ImagePicker({ label, hint, url, kind, disabled, round, onChange }: { label: string; hint: string; url: string | null; kind: "logo" | "banner"; disabled: boolean; round?: boolean; onChange: (u: string | null) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function pick(file: File | undefined) {
+    if (!file) return;
+    setErr(null);
+    if (file.size > 5_000_000) return setErr("La imagen supera los 5 MB.");
+    setBusy(true);
+    const data = await new Promise<string>((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result).split(",")[1] ?? "");
+      fr.onerror = () => reject(fr.error);
+      fr.readAsDataURL(file);
+    }).catch(() => "");
+    if (!data) { setBusy(false); return setErr("No se pudo leer el archivo."); }
+    const r = await bff<{ url: string }>("/bff/api/storefront/assets", "POST", { kind, fileName: file.name, contentBase64: data });
+    setBusy(false);
+    if (r.ok) onChange(r.data.url);
+    else setErr(r.data && (r.data as { code?: string }).code === "IMAGE_INVALID" ? "Debe ser una imagen JPG, PNG, WebP o GIF." : errorText(r));
+  }
+
+  return (
+    <div>
+      <span className="mb-1.5 block text-xs font-medium text-ink-2">{label}</span>
+      <div className="flex items-center gap-3">
+        <span className={`grid size-16 shrink-0 place-items-center overflow-hidden border border-line bg-surface-muted ${round ? "rounded-full" : "rounded-lg"}`}>
+          {url
+            // eslint-disable-next-line @next/next/no-img-element
+            ? <img src={url} alt="" className="size-full object-contain" />
+            : <Store className="size-6 text-ink-3" aria-hidden />}
+        </span>
+        <div className="grid gap-1.5">
+          <label className={`${btnSecondary} h-9 cursor-pointer px-3 ${disabled || busy ? "pointer-events-none opacity-60" : ""}`}>
+            {busy && <Loader2 className="size-3.5 animate-spin" aria-hidden />}{url ? "Cambiar imagen" : "Subir imagen"}
+            <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="sr-only" disabled={disabled || busy} onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ""; }} />
+          </label>
+          {url && !disabled && <button type="button" className="text-left text-xs font-medium text-danger hover:underline" onClick={() => onChange(null)}>Quitar</button>}
+        </div>
+      </div>
+      <span className="mt-1 block text-xs text-ink-3">{hint}</span>
+      {err && <span role="alert" className="mt-1 block text-xs text-danger">{err}</span>}
+    </div>
   );
 }

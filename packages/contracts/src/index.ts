@@ -2143,6 +2143,15 @@ export const StorefrontSettings = z.object({
   onlyInStock: z.boolean().default(true),
   pickupAddress: z.string().trim().max(200).default(""),
   deliveryNote: z.string().trim().max(300).default(""),
+  /** Logo de la empresa (ruta /media/... subida desde el panel). */
+  logoUrl: z.string().regex(/^\/media\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(jpg|png|webp|gif)$/).nullable().default(null),
+  /** Color principal de la tienda. */
+  brandColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Color en formato #RRGGBB").default("#2563eb"),
+  bannerTitle: z.string().trim().max(60).default(""),
+  bannerText: z.string().trim().max(120).default(""),
+  /** Sello del banner (p. ej. «20% Dscto.»). Vacío = sin sello. */
+  bannerBadge: z.string().trim().max(20).default(""),
+  bannerImageUrl: z.string().regex(/^\/media\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(jpg|png|webp|gif)$/).nullable().default(null),
 });
 export type StorefrontSettings = z.infer<typeof StorefrontSettings>;
 
@@ -2170,6 +2179,9 @@ export type StoreProduct = z.infer<typeof StoreProduct>;
 export const StoreInfo = z.object({
   title: z.string(), tagline: z.string(), whatsapp: z.string(), currency: z.string(), pickupAddress: z.string(), deliveryNote: z.string(),
   showStock: z.boolean(), company: z.string(),
+  logoUrl: z.string().nullable(), brandColor: z.string(), bannerTitle: z.string(), bannerText: z.string(), bannerBadge: z.string(), bannerImageUrl: z.string().nullable(),
+  /** Sucursales activas, como puntos de retiro. */
+  branches: z.array(z.object({ id: Uuid, name: z.string(), address: z.string().nullable() })),
   categories: z.array(z.object({ id: Uuid, name: z.string(), parentId: Uuid.nullable(), products: z.number().int() })),
 });
 export type StoreInfo = z.infer<typeof StoreInfo>;
@@ -2181,6 +2193,10 @@ export const StoreOrderInput = z.object({
   deliveryMethod: z.enum(["PICKUP", "DELIVERY"]),
   address: z.string().trim().max(200).optional(),
   notes: z.string().trim().max(300).optional(),
+  /** Sucursal donde retira (si eligió retiro). */
+  pickupPoint: z.string().trim().max(80).optional(),
+  /** Ubicación compartida desde el teléfono (entrega a domicilio). */
+  location: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).optional(),
   lines: z.array(z.object({ productId: Uuid, quantity: z.number().positive().max(1_000_000) })).min(1).max(60),
 }).refine((o) => o.deliveryMethod === "PICKUP" || (o.address ?? "").length >= 5, { message: "Indica la dirección de entrega", path: ["address"] });
 export type StoreOrderInput = z.infer<typeof StoreOrderInput>;
@@ -2199,3 +2215,6 @@ export const WebOrderView = z.object({
 export type WebOrderView = z.infer<typeof WebOrderView>;
 export const WebOrderPatch = z.object({ status: WebOrderStatus });
 export type WebOrderPatch = z.infer<typeof WebOrderPatch>;
+
+export const StoreAssetUpload = z.object({ kind: z.enum(["logo", "banner"]), fileName: z.string().trim().max(200).default("imagen"), contentBase64: z.string().min(20).max(7_500_000) });
+export type StoreAssetUpload = z.infer<typeof StoreAssetUpload>;

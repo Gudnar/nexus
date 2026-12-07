@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req } from "@nestjs/common";
-import { StoreCatalogQuery, StoreOrderInput, StorefrontSettings, WebOrderPatch, WebOrderStatus } from "@erp/contracts";
+import { StoreAssetUpload, StoreCatalogQuery, StoreOrderInput, StorefrontSettings, WebOrderPatch, WebOrderStatus } from "@erp/contracts";
 import { Ctx, Public, RequirePermission, type AppRequest } from "../common/decorators";
 import { RequestContext } from "../common/request-context";
 import { ZodPipe } from "../common/zod.pipe";
@@ -34,6 +34,9 @@ export class StorefrontController {
   settings(@Ctx() ctx: RequestContext) { return this.store.getSettings(ctx); }
   @Put("settings") @RequirePermission("tenant.settings.update")
   setSettings(@Ctx() ctx: RequestContext, @Body(new ZodPipe(StorefrontSettings)) b: StorefrontSettings) { return this.store.setSettings(ctx, b); }
+
+  @Post("assets") @HttpCode(200) @RequirePermission("tenant.settings.update")
+  asset(@Ctx() ctx: RequestContext, @Body(new ZodPipe(StoreAssetUpload)) b: StoreAssetUpload) { return this.store.uploadAsset(ctx, b); }
 
   @Get("orders") @RequirePermission("sales.read")
   orders(@Ctx() ctx: RequestContext, @Query("status", new ZodPipe(WebOrderStatus.optional())) status?: WebOrderStatus) { return this.store.listOrders(ctx, status); }
