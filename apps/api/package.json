@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "platform:admin": "tsx scripts/create-platform-admin.ts",
     "seed:demo": "tsx scripts/seed-demo.ts",
+    "migrate:moyacenter": "tsx scripts/migrate-moyacenter.ts",
     "global:user": "tsx scripts/create-global-user.ts"
   },
   "dependencies": {

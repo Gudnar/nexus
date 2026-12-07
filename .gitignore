@@ -15,3 +15,7 @@ docs/ACCESOS_PRUEBAS.md
 
 # Archivos subidos al servidor (fotos de productos sin Cloudinary)
 uploads/
+
+# Volcados de datos de clientes (contienen información personal): nunca al repositorio
+/moyacenter.sql
+/*.sql
