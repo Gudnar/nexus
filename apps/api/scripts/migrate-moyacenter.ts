@@ -308,10 +308,6 @@ async function main() {
     }
     log(`✔ ${customers.length} clientes (${noTax} sin NIT por repetido)`);
 
-    const list = await pricing.create(ctx, { code: "GENERAL", name: "Lista general", priceMode: "WITH_TAX", currency: "BOB", scope: "TENANT", scalingMode: "TIER_THRESHOLD", priority: 0, roundingDecimals: 2 } as never);
-    const items = [...prices].map(([legacy, tiers]) => ({ productId: prodId.get(legacy)!, tiers }));
-    for (let i = 0; i < items.length; i += 200) await pricing.bulkSetPrices(ctx, list.id, { items: items.slice(i, i + 200) });
-    log(`✔ Lista «Lista general»: ${items.length} productos con precio`);
     } else {
       // Reanudar: se recuperan los ids ya creados por su código.
       const byCode = await ctx.run(async (tx) => ({
@@ -333,6 +329,18 @@ async function main() {
       }
       log(`↻ Reanudando: ${prodId.size} productos y ${whId.size} almacenes ya existen`);
     }
+    // Lista de precios: idempotente (si ya existe se reutiliza y solo se escriben los precios que faltan). Lotes chicos: una
+    // transacción no puede pasar de 15 s y en servidores lentos 200 productos con sus escalas no caben.
+    const listRow = await ctx.run((tx) => tx.priceList.findFirst({ where: { code: "GENERAL" }, select: { id: true } }));
+    const listId = listRow?.id ?? (await pricing.create(ctx, { code: "GENERAL", name: "Lista general", priceMode: "WITH_TAX", currency: "BOB", scope: "TENANT", scalingMode: "TIER_THRESHOLD", priority: 0, roundingDecimals: 2 } as never)).id;
+    const items = [...prices].map(([legacy, tiers]) => ({ productId: prodId.get(legacy)!, tiers }));
+    let priced = 0;
+    for (let i = 0; i < items.length; i += 25) {
+      priced += (await pricing.bulkSetPrices(ctx, listId, { items: items.slice(i, i + 25) })).updated;
+      if ((i / 25) % 10 === 9) log(`  … precios ${Math.min(i + 25, items.length)}/${items.length}`);
+    }
+    log(`✔ Lista «Lista general»: ${items.length} productos con precio (${priced} escritos ahora)`);
+
     // Los productos dados de baja en el sistema anterior pero con stock se activan solo mientras se carga su saldo.
     const toDeactivate = prodInputs.filter((p) => p.deleted).map((p) => prodId.get(p.legacyId)!);
     for (const id of toDeactivate) await productsSvc.update(ctx, id, { status: "ACTIVE" });
@@ -340,9 +348,9 @@ async function main() {
     let adjustments = 0;
     for (const w of warehouses) {
       const lines = stock.filter((x) => x.warehouse === w.legacyId).slice(skip.get(w.legacyId) ?? 0).map((x) => ({ productId: prodId.get(x.product)!, quantity: x.quantity, unitCost: x.unitCost }));
-      for (let i = 0; i < lines.length; i += 50) {
+      for (let i = 0; i < lines.length; i += 20) {
         await inv.createAdjustment(ctx, AdjustmentRequest.parse({
-          warehouseId: whId.get(w.legacyId), reason: "Saldo inicial migrado", note: `Migración de MOYACENTER (${w.name})`, lines: lines.slice(i, i + 50),
+          warehouseId: whId.get(w.legacyId), reason: "Saldo inicial migrado", note: `Migración de MOYACENTER (${w.name})`, lines: lines.slice(i, i + 20),
         }));
         adjustments++;
       }
