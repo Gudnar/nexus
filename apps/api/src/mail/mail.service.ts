@@ -79,6 +79,11 @@ export class MailService {
     });
   }
 
+  /** Aviso de un pedido nuevo de la tienda online. */
+  sendWebOrder(to: string, company: string, code: string, summary: string[], url: string) {
+    return this.send(to, `Nuevo pedido ${code} — ${company}`, `Nuevo pedido ${code}`, summary, { label: "Atender el pedido", url });
+  }
+
   sendRegistrationVerification(to: string, name: string, url: string, hours: number) {
     return this.send(to, "Confirma tu correo — NEXUS ERP", "Confirma tu correo", [
       `Hola ${name}, recibimos una solicitud para crear una empresa en NEXUS ERP con este correo.`,

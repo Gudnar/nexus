@@ -2152,6 +2152,8 @@ export const StorefrontSettings = z.object({
   /** Sello del banner (p. ej. «20% Dscto.»). Vacío = sin sello. */
   bannerBadge: z.string().trim().max(20).default(""),
   bannerImageUrl: z.string().regex(/^\/media\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(jpg|png|webp|gif)$/).nullable().default(null),
+  /** Correo que recibe un aviso por cada pedido nuevo (opcional). Además se avisa dentro del sistema a quienes pueden atender pedidos. */
+  notifyEmail: z.union([z.literal(""), z.string().trim().toLowerCase().email().max(120)]).default(""),
 });
 export type StorefrontSettings = z.infer<typeof StorefrontSettings>;
 

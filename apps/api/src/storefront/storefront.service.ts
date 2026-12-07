@@ -9,6 +9,9 @@ import type { RequestContext } from "../common/request-context";
 import { DB, type Db } from "../db";
 import { thumbOf } from "../integrations/cloudinary.client";
 import { NoTierError, priceQuantity } from "../pricing/tiers";
+import { NotificationsService } from "../approvals/notifications.service";
+import { AppConfig } from "../config";
+import { MailService } from "../mail/mail.service";
 import { SalesService } from "../sales/sales.service";
 import { RateLimiter } from "../security/rate-limiter";
 
@@ -16,7 +19,7 @@ const KEY = "storefront";
 const D = (v: Prisma.Decimal.Value) => new Prisma.Decimal(v);
 const DEFAULTS: StorefrontSettings = {
   enabled: false, title: "Tienda", tagline: "", whatsapp: "00000000", priceListId: null, warehouseIds: [], showStock: false, onlyInStock: true, pickupAddress: "", deliveryNote: "",
-  logoUrl: null, brandColor: "#2563eb", bannerTitle: "", bannerText: "", bannerBadge: "", bannerImageUrl: null,
+  logoUrl: null, brandColor: "#2563eb", bannerTitle: "", bannerText: "", bannerBadge: "", bannerImageUrl: null, notifyEmail: "",
 };
 
 interface Resolved { tenantId: string; company: string; settings: StorefrontSettings }
@@ -28,6 +31,9 @@ export class StorefrontService {
     @Inject(DB) private readonly db: Db,
     @Inject(RateLimiter) private readonly limiter: RateLimiter,
     @Inject(SalesService) private readonly sales: SalesService,
+    @Inject(NotificationsService) private readonly notifications: NotificationsService,
+    @Inject(MailService) private readonly mail: MailService,
+    @Inject(AppConfig) private readonly config: AppConfig,
   ) {}
 
   // ───────────── Ajustes (personal) ─────────────
@@ -167,6 +173,20 @@ export class StorefrontService {
 
   async placeOrder(slug: string, input: StoreOrderInput, ip: string | null): Promise<StoreOrderResult> {
     const r = await this.resolve(slug);
+    const pending: { code: string; customer: string; phone: string; total: string; delivery: string; lines: string[] }[] = [];
+    const result = await this.createOrder(r, input, ip, pending);
+    // Correo opcional: se envía fuera de la transacción y un fallo del correo nunca tumba el pedido.
+    const order = pending[0];
+    if (order && r.settings.notifyEmail) {
+      const url = `${this.config.appPublicUrl.replace(/\/$/, "")}/ecommerce`;
+      void this.mail.sendWebOrder(r.settings.notifyEmail, r.settings.title, order.code, [
+        `Cliente: ${order.customer} (${order.phone})`, order.delivery, ...order.lines, `Total: Bs ${order.total}`,
+      ], url).catch(() => undefined);
+    }
+    return result;
+  }
+
+  private async createOrder(r: Resolved, input: StoreOrderInput, ip: string | null, pending: { code: string; customer: string; phone: string; total: string; delivery: string; lines: string[] }[]): Promise<StoreOrderResult> {
     // Freno básico contra abuso: por dirección IP y por teléfono.
     this.limiter.consume(`store-order:ip:${ip ?? "?"}`, 10, 3_600_000);
     this.limiter.consume(`store-order:tel:${r.tenantId}:${input.phone.replace(/\D/g, "")}`, 6, 3_600_000);
@@ -218,6 +238,15 @@ export class StorefrontService {
         },
       });
       const money = (v: Prisma.Decimal.Value) => D(v).toFixed(2);
+      // Aviso dentro del sistema a quienes pueden atender pedidos (permiso de crear ventas).
+      const staff = await tx.membership.findMany({
+        where: { status: "ACTIVE", roles: { some: { role: { permissions: { some: { permission: { code: "sales.create" } } } } } } }, select: { userId: true },
+      });
+      await this.notifications.notify(tx, r.tenantId, staff.map((m) => m.userId), {
+        type: "WEB_ORDER", title: `Nuevo pedido web ${code}`, severity: "WARN", link: "/ecommerce", refType: "web_order",
+        body: `${input.customerName} · Bs ${money(total)} · ${input.deliveryMethod === "DELIVERY" ? "a domicilio" : "retiro en tienda"}`,
+      });
+      pending.push({ code, customer: input.customerName, phone: input.phone, total: money(total), delivery: input.deliveryMethod === "DELIVERY" ? `A domicilio: ${input.address}` : `Retiro en tienda${input.pickupPoint ? `: ${input.pickupPoint}` : ""}`, lines: lines.map((l) => `${l.quantity} × ${l.name}`) });
       const text = [
         `Hola, quiero hacer este pedido (${code}):`,
         ...lines.map((l) => `• ${l.quantity} × ${l.name} — Bs ${money(l.total)}`),

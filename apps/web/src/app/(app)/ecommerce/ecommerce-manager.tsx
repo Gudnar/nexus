@@ -3,7 +3,7 @@
 import type { StorefrontSettings, WebOrderStatus, WebOrderView } from "@erp/contracts";
 import { ExternalLink, Loader2, MessageCircle, Store } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { btnPrimary, btnSecondary, Card, EmptyState, inputCls, StatusBadge } from "@/components/ui";
 import { bff, errorText, type ApiResult } from "@/lib/client-api";
 
@@ -53,6 +53,14 @@ function Orders({ orders, can }: { orders: WebOrderView[]; can: Props["can"] }) 
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const rows = orders.filter((o) => !filter || o.status === filter);
+
+  // La lista se actualiza sola cada 30 s mientras la pestaña está visible, y al volver a ella.
+  useEffect(() => {
+    const tick = () => { if (document.visibilityState === "visible") router.refresh(); };
+    const t = setInterval(tick, 30_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); };
+  }, [router]);
 
   async function run(id: string, call: () => Promise<ApiResult>, ok: string) {
     setBusy(id); setMsg(null);
@@ -161,6 +169,9 @@ function Settings({ slug, initial, lists, warehouses, canEdit }: { slug: string;
           </Field>
           <Field label="Dirección para retiro en tienda (opcional)"><input className={inputCls} value={v.pickupAddress} onChange={(e) => set("pickupAddress", e.target.value)} maxLength={200} disabled={!canEdit} /></Field>
           <Field label="Aviso de entregas (opcional)" hint="Ej.: Entregas en Sucre de lunes a sábado."><input className={inputCls} value={v.deliveryNote} onChange={(e) => set("deliveryNote", e.target.value)} maxLength={300} disabled={!canEdit} /></Field>
+          <Field label="Correo para avisos de pedidos (opcional)" hint="Recibe un correo por cada pedido nuevo. Además, quienes atienden pedidos ven un aviso en la campana del sistema.">
+            <input className={inputCls} type="email" value={v.notifyEmail} onChange={(e) => set("notifyEmail", e.target.value)} maxLength={120} placeholder="ventas@tuempresa.com" disabled={!canEdit} />
+          </Field>
         </div>
 
         <fieldset className="grid gap-4 rounded-lg border border-line p-4">

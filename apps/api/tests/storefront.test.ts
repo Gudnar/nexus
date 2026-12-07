@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, afterEach, before, describe, it } from "node:test";
 import { withTenant } from "@erp/db";
+import { DevMailbox } from "../src/mail/mail.service";
 import { RateLimiter } from "../src/security/rate-limiter";
 import { call, owner, setup, teardown, tokenFor, world } from "./support";
 
@@ -179,6 +180,50 @@ describe("pedidos desde la tienda", () => {
     let last = 0;
     for (let i = 0; i < 8; i++) last = (await pub("POST", "/empresa-a/orders", order([{ productId: P2, quantity: 1 }], { phone: "78888888" }))).status;
     assert.equal(last, 429);
+  });
+});
+
+describe("aviso de pedido nuevo", () => {
+  it("avisa en la campana a quienes atienden pedidos y no a otra empresa", async () => {
+    const feed = async (token: string) => (await api(token, "GET", "/notifications")).json;
+    const before = { admin: (await feed(admin)).unread, cashier: (await feed(cashier)).unread, b: (await feed(adminB)).unread };
+    const r = await pub("POST", "/empresa-a/orders", order([{ productId: P2, quantity: 1 }], { customerName: "Luis Mamani", phone: "70001111" }));
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    const a = await feed(admin);
+    assert.equal(a.unread, before.admin + 1);
+    const n = a.items.find((x: { type: string }) => x.type === "WEB_ORDER");
+    assert.equal(n.title, "Nuevo pedido web " + r.json.code);
+    assert.equal(n.body, "Luis Mamani · Bs 25.00 · retiro en tienda");
+    assert.equal(n.link, "/ecommerce");
+    assert.equal((await feed(cashier)).unread, before.cashier + 1, "el cajero tiene sales.create");
+    assert.equal((await feed(adminB)).unread, before.b, "otra empresa no recibe avisos");
+  });
+
+  it("un pedido rechazado no genera aviso", async () => {
+    const before = (await api(admin, "GET", "/notifications")).json.unread;
+    assert.equal((await pub("POST", "/empresa-a/orders", order([{ productId: PNOPRICE, quantity: 1 }]))).status, 409);
+    assert.equal((await api(admin, "GET", "/notifications")).json.unread, before);
+  });
+
+  it("envía un correo si hay correo de avisos configurado, y no si no", async () => {
+    const box = () => world.app.get(DevMailbox);
+    box().clear();
+    await pub("POST", "/empresa-a/orders", order([{ productId: P2, quantity: 1 }], { phone: "70002222" }));
+    assert.equal(box().messages.length, 0, "sin correo configurado no se envía");
+    assert.equal((await api(admin, "PUT", "/storefront/settings", settings({ notifyEmail: "ventas@moya.test" }))).status, 200);
+    assert.equal((await api(admin, "PUT", "/storefront/settings", settings({ notifyEmail: "no-es-correo" }))).status, 400);
+    const r = await pub("POST", "/empresa-a/orders", order([{ productId: P2, quantity: 2 }], { customerName: "Rosa Quispe", phone: "70003333", deliveryMethod: "DELIVERY", address: "Calle Bolívar 12" }));
+    assert.equal(r.status, 201);
+    await new Promise((res) => setTimeout(res, 100));
+    const m = box().messages[0];
+    assert.ok(m, "salió el correo");
+    assert.equal(m.to, "ventas@moya.test");
+    assert.match(m.subject, new RegExp("Nuevo pedido " + r.json.code));
+    assert.ok(m.text.includes("Rosa Quispe (70003333)"));
+    assert.match(m.text, /A domicilio: Calle Bolívar 12/);
+    assert.ok(m.text.includes("Total: Bs 50.00"));
+    assert.ok(m.text.includes("/ecommerce"));
+    await api(admin, "PUT", "/storefront/settings", settings());
   });
 });
 
