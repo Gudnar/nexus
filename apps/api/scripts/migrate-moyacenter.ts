@@ -16,6 +16,8 @@ import {
 } from "@erp/contracts";
 import { createDb, withTenant } from "@erp/db";
 import { AppModule } from "../src/app.module";
+import { readTables } from "./lib/mysql-dump";
+import { n, s, toCode, uniqueCode } from "./lib/moyacenter-plan";
 import { MastersService } from "../src/catalog/masters.service";
 import { ProductsService } from "../src/catalog/products.service";
 import { RequestContext } from "../src/common/request-context";
@@ -23,70 +25,6 @@ import { InventoryService } from "../src/inventory/inventory.service";
 import { PricingService } from "../src/pricing/pricing.service";
 import { PurchasingService } from "../src/purchasing/purchasing.service";
 import { CustomersService } from "../src/sales/customers.service";
-
-type Row = Record<string, string | number | null>;
-
-// ───────────── Lector del volcado de phpMyAdmin/MySQL ─────────────
-function readTables(file: string, want: string[]): Record<string, Row[]> {
-  const src = readFileSync(file, "utf8");
-  const out: Record<string, Row[]> = {};
-  const re = /^INSERT INTO `([^`]+)` \(([^)]*)\) VALUES\s*$/gm;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(src))) {
-    const table = m[1]!;
-    if (!want.includes(table)) continue;
-    const names = m[2]!.split(",").map((c) => c.trim().replace(/`/g, ""));
-    let i = re.lastIndex;
-    const rows = (out[table] ??= []);
-    for (;;) {
-      while (src[i] === "\n" || src[i] === "\r" || src[i] === ",") i++;
-      if (src[i] === ";") { i++; break; }
-      if (src[i] !== "(") throw new Error(`Formato inesperado en ${table}: ${src.slice(i, i + 40)}`);
-      i++;
-      const vals: (string | number | null)[] = [];
-      for (;;) {
-        while (src[i] === " ") i++;
-        let v: string | number | null;
-        if (src[i] === "'") {
-          i++;
-          let s = "";
-          for (;;) {
-            const c = src[i++]!;
-            if (c === "\\") { const n = src[i++]!; s += n === "n" ? "\n" : n === "r" ? "\r" : n === "t" ? "\t" : n === "0" ? "\0" : n; }
-            else if (c === "'") { if (src[i] === "'") { s += "'"; i++; } else break; }
-            else s += c;
-          }
-          v = s;
-        } else {
-          let j = i;
-          while (src[j] !== "," && src[j] !== ")") j++;
-          const t = src.slice(i, j).trim();
-          i = j;
-          v = t === "NULL" ? null : Number.isNaN(Number(t)) ? t : Number(t);
-        }
-        vals.push(v);
-        if (src[i] === ",") { i++; continue; }
-        if (src[i] === ")") { i++; break; }
-      }
-      rows.push(Object.fromEntries(names.map((n, k) => [n, vals[k] ?? null])));
-    }
-    re.lastIndex = i;
-  }
-  return out;
-}
-
-const s = (v: unknown) => (v == null ? "" : String(v)).replace(/\s+/g, " ").trim();
-const n = (v: unknown) => Number(v ?? 0) || 0;
-/** Código válido de NEXUS (mayúsculas, hasta 30 caracteres: letras, números, punto, guion o guion bajo). */
-function toCode(raw: string): string {
-  return s(raw).toUpperCase().replace(/[^A-Z0-9._-]+/g, "-").replace(/^[^A-Z0-9]+/, "").slice(0, 30);
-}
-const uniqueCode = (base: string, used: Set<string>) => {
-  let c = base, i = 2;
-  while (used.has(c)) c = `${base.slice(0, 27)}-${i++}`;
-  used.add(c);
-  return c;
-};
 
 async function main() {
   const [file, slug, ...flags] = process.argv.slice(2);

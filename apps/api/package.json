@@ -11,6 +11,7 @@
     "platform:admin": "tsx scripts/create-platform-admin.ts",
     "seed:demo": "tsx scripts/seed-demo.ts",
     "migrate:moyacenter": "tsx scripts/migrate-moyacenter.ts",
+    "migrate:moyacenter-ventas": "tsx scripts/migrate-moyacenter-ventas.ts",
     "global:user": "tsx scripts/create-global-user.ts"
   },
   "dependencies": {
