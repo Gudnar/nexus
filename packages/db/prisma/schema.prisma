@@ -158,6 +158,7 @@ model Tenant {
   userRoles       UserRole[]
   branchAccesses  UserBranchAccess[]
   auditLogs       AuditLog[]
+  webOrders       WebOrder[]
   outboxEvents    OutboxEvent[]
   idempotency     IdempotencyRecord[]
   sequences       Sequence[]
@@ -1730,6 +1731,7 @@ model Sale {
   allocations SaleLineAllocation[]
   payments    Payment[]
   returns     SaleReturn[]
+  webOrders   WebOrder[]
   refunds     Refund[]
 
   @@unique([tenantId, id])
@@ -2774,4 +2776,42 @@ model FundAllocation {
   @@index([tenantId, period])
   @@index([tenantId, useId])
   @@map("fund_allocation")
+}
+
+enum WebOrderStatus {
+  NEW
+  CONTACTED
+  CONFIRMED
+  DELIVERED
+  CANCELLED
+}
+
+/// Pedido recibido desde la tienda pública. No es una venta: el personal lo atiende y puede convertirlo en una venta en borrador.
+model WebOrder {
+  id             String         @id @db.Uuid
+  tenantId       String         @map("tenant_id") @db.Uuid
+  code           String
+  status         WebOrderStatus @default(NEW)
+  customerName   String         @map("customer_name")
+  phone          String
+  email          String?
+  /// PICKUP (retira en tienda) o DELIVERY (entrega a domicilio).
+  deliveryMethod String         @map("delivery_method")
+  address        String?
+  notes          String?
+  /// Foto de lo que pidió el cliente: [{ productId, code, name, quantity, unitPrice, total }].
+  lines          Json
+  total          Decimal        @db.Decimal(18, 2)
+  saleId         String?        @map("sale_id") @db.Uuid
+  handledById    String?        @map("handled_by_id") @db.Uuid
+  createdAt      DateTime       @default(now()) @map("created_at")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  sale   Sale?  @relation(fields: [tenantId, saleId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@index([tenantId, status, createdAt])
+  @@map("web_order")
 }

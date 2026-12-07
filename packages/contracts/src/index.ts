@@ -2124,3 +2124,78 @@ export const CashflowRow = z.object({ period: z.string(), ...FlowFigures });
 export type CashflowRow = z.infer<typeof CashflowRow>;
 export const CashflowReport = z.object({ from: z.string(), to: z.string(), groupBy: z.string(), rows: z.array(CashflowRow), totals: z.object(FlowFigures) });
 export type CashflowReport = z.infer<typeof CashflowReport>;
+
+// ───────────── Tienda online (catálogo público + pedido por WhatsApp) ─────────────
+
+export const StorefrontSettings = z.object({
+  enabled: z.boolean().default(false),
+  title: z.string().trim().min(2).max(80),
+  tagline: z.string().trim().max(160).default(""),
+  /** Número de WhatsApp que recibe los pedidos, con código de país y solo dígitos (p. ej. 59171234567). */
+  whatsapp: z.string().trim().regex(/^\d{8,15}$/, "Solo dígitos con código de país (8 a 15)"),
+  /** Lista de precios que ve el público. null = la primera lista activa de la empresa. */
+  priceListId: Uuid.nullable().default(null),
+  /** Almacenes cuyo stock se muestra y se descuenta de la disponibilidad. Vacío = todos. */
+  warehouseIds: z.array(Uuid).max(50).default([]),
+  /** Muestra la cantidad disponible (si no, solo «Disponible» / «Agotado»). */
+  showStock: z.boolean().default(false),
+  /** Oculta lo que no tiene stock. */
+  onlyInStock: z.boolean().default(true),
+  pickupAddress: z.string().trim().max(200).default(""),
+  deliveryNote: z.string().trim().max(300).default(""),
+});
+export type StorefrontSettings = z.infer<typeof StorefrontSettings>;
+
+export const StoreCatalogQuery = z.object({
+  q: z.string().trim().max(80).optional(),
+  categoryId: Uuid.optional(),
+  cursor: z.string().max(60).optional(),
+  limit: z.coerce.number().int().min(1).max(48).default(24),
+});
+export type StoreCatalogQuery = z.infer<typeof StoreCatalogQuery>;
+
+export const StoreProduct = z.object({
+  id: Uuid, code: z.string(), name: z.string(), description: z.string().nullable(),
+  category: z.object({ id: Uuid, name: z.string() }).nullable(),
+  unit: z.string(), decimals: z.number().int(),
+  imageUrl: z.string().nullable(), thumbUrl: z.string().nullable(),
+  /** Precio por tramo de cantidad (el primero es el precio normal). */
+  tiers: z.array(z.object({ minQuantity: z.string(), unitPrice: z.string() })),
+  /** Cantidad disponible (null si la tienda no muestra cantidades). */
+  available: z.string().nullable(),
+  inStock: z.boolean(),
+});
+export type StoreProduct = z.infer<typeof StoreProduct>;
+
+export const StoreInfo = z.object({
+  title: z.string(), tagline: z.string(), whatsapp: z.string(), currency: z.string(), pickupAddress: z.string(), deliveryNote: z.string(),
+  showStock: z.boolean(), company: z.string(),
+  categories: z.array(z.object({ id: Uuid, name: z.string(), parentId: Uuid.nullable(), products: z.number().int() })),
+});
+export type StoreInfo = z.infer<typeof StoreInfo>;
+
+export const StoreOrderInput = z.object({
+  customerName: z.string().trim().min(2).max(80),
+  phone: z.string().trim().regex(/^[\d +()-]{7,20}$/, "Teléfono no válido"),
+  email: z.union([z.literal(""), z.string().trim().toLowerCase().email().max(120)]).optional(),
+  deliveryMethod: z.enum(["PICKUP", "DELIVERY"]),
+  address: z.string().trim().max(200).optional(),
+  notes: z.string().trim().max(300).optional(),
+  lines: z.array(z.object({ productId: Uuid, quantity: z.number().positive().max(1_000_000) })).min(1).max(60),
+}).refine((o) => o.deliveryMethod === "PICKUP" || (o.address ?? "").length >= 5, { message: "Indica la dirección de entrega", path: ["address"] });
+export type StoreOrderInput = z.infer<typeof StoreOrderInput>;
+
+export const StoreOrderResult = z.object({ code: z.string(), total: z.string(), whatsappUrl: z.string() });
+export type StoreOrderResult = z.infer<typeof StoreOrderResult>;
+
+export const WebOrderStatus = z.enum(["NEW", "CONTACTED", "CONFIRMED", "DELIVERED", "CANCELLED"]);
+export type WebOrderStatus = z.infer<typeof WebOrderStatus>;
+export const WebOrderView = z.object({
+  id: Uuid, code: z.string(), status: WebOrderStatus, customerName: z.string(), phone: z.string(), email: z.string().nullable(),
+  deliveryMethod: z.enum(["PICKUP", "DELIVERY"]), address: z.string().nullable(), notes: z.string().nullable(), total: z.string(), createdAt: z.string(),
+  lines: z.array(z.object({ productId: Uuid, code: z.string(), name: z.string(), quantity: z.string(), unitPrice: z.string(), total: z.string() })),
+  sale: z.object({ id: Uuid, code: z.string().nullable() }).nullable(),
+});
+export type WebOrderView = z.infer<typeof WebOrderView>;
+export const WebOrderPatch = z.object({ status: WebOrderStatus });
+export type WebOrderPatch = z.infer<typeof WebOrderPatch>;

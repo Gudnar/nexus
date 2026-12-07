@@ -1,4 +1,4 @@
-import type { SaleDetail, IntegrationView, PlatformPlanView, PlatformTenantView, DocumentTemplateView, PrinterView, ApprovalDelegationView, ApprovalRequestView, ApprovalWorkflowView, PayablesReport, ReceivablesReport, SupplierPaymentView, CashRegisterSummary, CashSessionSummary, CashSettings, SalesSettings, ReservationView, CustomerSummary, QuoteSummary, SaleSummary, CountSummary, TransferSummary, GoodsReceiptSummary, PurchaseOrderSummary, SupplierSummary, AdjustmentSummary, StockList, KardexList, ValuationPolicySummary, WarehouseSummary, PriceListSummary, TaxCodeSummary, TaxProfileSummary, ImportJobSummary, BrandSummary, CategorySummary, ProductList, UnitSummary, ScheduleSummary, BranchDetail, InvitationSummary, MemberSummary, PermissionInfo, RoleSummary, DashboardResponse, MeResponse, PlatformSettings, ProblemDetails, SecurityOverview } from "@erp/contracts";
+import type { StorefrontSettings, WebOrderView, SaleDetail, IntegrationView, PlatformPlanView, PlatformTenantView, DocumentTemplateView, PrinterView, ApprovalDelegationView, ApprovalRequestView, ApprovalWorkflowView, PayablesReport, ReceivablesReport, SupplierPaymentView, CashRegisterSummary, CashSessionSummary, CashSettings, SalesSettings, ReservationView, CustomerSummary, QuoteSummary, SaleSummary, CountSummary, TransferSummary, GoodsReceiptSummary, PurchaseOrderSummary, SupplierSummary, AdjustmentSummary, StockList, KardexList, ValuationPolicySummary, WarehouseSummary, PriceListSummary, TaxCodeSummary, TaxProfileSummary, ImportJobSummary, BrandSummary, CategorySummary, ProductList, UnitSummary, ScheduleSummary, BranchDetail, InvitationSummary, MemberSummary, PermissionInfo, RoleSummary, DashboardResponse, MeResponse, PlatformSettings, ProblemDetails, SecurityOverview } from "@erp/contracts";
 import { BRANCH_HEADER } from "@erp/contracts";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -120,3 +120,7 @@ export const getPlatformPlans = () => platformGet<PlatformPlanView[]>("plans");
 export const getIntegrations = () => request<IntegrationView[]>("/api/v1/integrations", false);
 export const getSalesSellers = () => request<{ id: string; name: string }[]>("/api/v1/sales/sellers", false);
 export const getSale = (id: string) => request<SaleDetail>(`/api/v1/sales/orders/${id}`, false);
+
+// Tienda online
+export const getStorefrontSettings = () => request<StorefrontSettings>("/api/v1/storefront/settings", false);
+export const getStorefrontOrders = () => request<WebOrderView[]>("/api/v1/storefront/orders", false);

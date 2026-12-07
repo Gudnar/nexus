@@ -52,7 +52,7 @@ export const NAV: NavGroup[] = [
       { id: "quotations", label: "Cotizaciones", icon: "file-text", route: "/cotizaciones", permission: "sales.read", ready: true },
       { id: "orders", label: "Pedidos", icon: "package-check", route: "/pedidos", permission: "sales.read" },
       { id: "receivables", label: "Cuentas por cobrar", icon: "hand-coins", route: "/cuentas-por-cobrar", permission: "sales.read", ready: true },
-      { id: "ecommerce", label: "Tienda online", icon: "store", route: "/ecommerce", permission: "tenant.settings.read" },
+      { id: "ecommerce", label: "Tienda online", icon: "store", route: "/ecommerce", permission: "tenant.settings.read", ready: true },
       { id: "omnichannel", label: "Omnicanal", icon: "messages-square", route: "/omnicanal", permission: "sales.read" },
     ],
   },

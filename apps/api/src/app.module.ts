@@ -61,6 +61,8 @@ import { SalesController } from "./sales/sales.controller";
 import { PosService } from "./sales/pos.service";
 import { SalesQueryService } from "./sales/sales-query.service";
 import { SalesService } from "./sales/sales.service";
+import { PublicStoreController, StorefrontController } from "./storefront/storefront.controller";
+import { StorefrontService } from "./storefront/storefront.service";
 import { AuthController } from "./auth/auth.controller";
 import { AuthService } from "./auth/auth.service";
 import { PasswordService } from "./auth/password.service";
@@ -96,7 +98,7 @@ class HealthController {
 @Module({
   controllers: [
     HealthController, AuthController, MeController, AccountController, BranchesController, DashboardController,
-    PublicController, DevController, PlatformController, CatalogController,
+    PublicStoreController, StorefrontController, PublicController, DevController, PlatformController, CatalogController,
     PricingController, TaxesController, ImportsController, ExportsController, InventoryController, TransfersController, PurchasingController, SalesController, CashController, FinanceController, ReportsController, ApprovalsController, DocumentsController, IntegrationsController, MediaController,
     AdminBranchesController, AdminMembersController, AdminRolesController, AdminSchedulesController, PublicInvitationsController,
   ],
@@ -155,6 +157,7 @@ class HealthController {
     CustomersService,
     ReturnsService,
     SalesService,
+    StorefrontService,
     SalesQueryService,
     PosService,
     QuotesService,

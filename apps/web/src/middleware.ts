@@ -46,6 +46,6 @@ function toLogin(req: NextRequest) {
 export const config = {
   // Todo excepto las pantallas públicas, la consola de plataforma (su propia sesión), BFF y estáticos.
   matcher: [
-    "/((?!login|forgot-password|reset-password|register|verify-email|aceptar-invitacion|plataforma|bff|_next|favicon.ico|.*\\..*).*)",
+    "/((?!login|tienda|forgot-password|reset-password|register|verify-email|aceptar-invitacion|plataforma|bff|_next|favicon.ico|.*\\..*).*)",
   ],
 };
