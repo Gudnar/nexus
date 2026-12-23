@@ -1,5 +1,5 @@
 import { Inject, Injectable, UnauthorizedException } from "@nestjs/common";
-import type { AcceptInvitationRequest, InvitationInfo } from "@erp/contracts";
+import { isNoEmail, type AcceptInvitationRequest, type InvitationInfo } from "@erp/contracts";
 import { assertUuid, uuidv7, withTenant, writeAudit } from "@erp/db";
 import { AuthService, type ClientMeta } from "../auth/auth.service";
 import { PasswordService } from "../auth/password.service";
@@ -38,15 +38,19 @@ export class InvitationAcceptService {
     const inv = await withTenant(this.db, tenantId, (tx) =>
       tx.invitation.findFirst({
         where: { tokenHash: hash, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } },
-        select: { email: true, expiresAt: true, role: { select: { name: true } } },
+        select: { email: true, expiresAt: true, inviteeName: true, username: true, role: { select: { name: true } } },
       }),
     );
     if (!inv) throw invalid();
+    const noEmail = isNoEmail(inv.email);
     const [tenant, user] = await Promise.all([
       this.db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { legalName: true } }),
       this.db.user.findUnique({ where: { email: inv.email }, select: { id: true } }),
     ]);
-    return { tenantName: tenant.legalName, email: inv.email, roleName: inv.role.name, accountExists: !!user, expiresAt: inv.expiresAt.toISOString() };
+    return {
+      tenantName: tenant.legalName, email: inv.email, roleName: inv.role.name, accountExists: !noEmail && !!user, expiresAt: inv.expiresAt.toISOString(),
+      noEmail, name: noEmail ? inv.inviteeName : null, username: noEmail ? inv.username : null,
+    };
   }
 
   /** Cuenta nueva: se crea con los datos dados. Cuenta existente: se confirma con su contraseña. */
@@ -57,10 +61,14 @@ export class InvitationAcceptService {
     const preview = await withTenant(this.db, tenantId, (tx) =>
       tx.invitation.findFirst({
         where: { tokenHash: hash, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } },
-        select: { email: true },
+        select: { email: true, inviteeName: true, username: true },
       }),
     );
     if (!preview) throw invalid();
+    // Invitación sin correo: nombre y usuario los definió el administrador; quien la abre solo elige su contraseña.
+    const noEmail = isNoEmail(preview.email);
+    const name = noEmail ? preview.inviteeName : input.name;
+    const username = noEmail ? preview.username ?? undefined : input.username;
     const existing = await this.db.user.findUnique({ where: { email: preview.email } });
 
     let passwordHash: string | undefined;
@@ -72,9 +80,9 @@ export class InvitationAcceptService {
         throw new UnauthorizedException({ code: "INVALID_CREDENTIALS", message: "Contraseña incorrecta" });
       }
     } else {
-      if (!input.name) throw badRequest("NAME_REQUIRED", "Indica tu nombre.");
-      assertPasswordPolicy(input.password, { email: preview.email, username: input.username });
-      if (input.username && (await this.db.user.findUnique({ where: { username: input.username }, select: { id: true } }))) {
+      if (!name) throw badRequest("NAME_REQUIRED", "Indica tu nombre.");
+      assertPasswordPolicy(input.password, { email: noEmail ? "" : preview.email, username });
+      if (username && (await this.db.user.findUnique({ where: { username }, select: { id: true } }))) {
         throw conflict("USERNAME_TAKEN", "Ese usuario ya está en uso.");
       }
       passwordHash = await this.passwords.hash(input.password);
@@ -96,8 +104,8 @@ export class InvitationAcceptService {
       if (!existing) {
         await tx.user.create({
           data: {
-            id: userId, email: inv.email, name: input.name!, username: input.username ?? null,
-            passwordHash: passwordHash!, emailVerifiedAt: new Date(), // el correo ya se probó al recibir la invitación
+            id: userId, email: inv.email, name: name!, username: username ?? null,
+            passwordHash: passwordHash!, emailVerifiedAt: noEmail ? null : new Date(), // con correo, ya se probó al recibir la invitación
           },
         });
       }

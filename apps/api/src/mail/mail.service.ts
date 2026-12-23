@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import nodemailer from "nodemailer";
+import { isNoEmail } from "@erp/contracts";
 import { AppConfig } from "../config";
 
 export interface MailMessage {
@@ -72,6 +73,8 @@ export class MailService {
   }
 
   private send(to: string, subject: string, title: string, lines: string[], cta?: { label: string; url: string }) {
+    // Las cuentas sin correo tienen una dirección marcador: nunca se envía nada.
+    if (isNoEmail(to)) return Promise.resolve();
     return this.transport.send({
       to, subject,
       text: [title, "", ...lines, ...(cta ? ["", `${cta.label}: ${cta.url}`] : [])].join("\n"),

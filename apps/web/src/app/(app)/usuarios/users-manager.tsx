@@ -2,12 +2,14 @@
 
 import { formatIdle, IdleField, idleText, parseIdle } from "./idle-field";
 import type { BranchDetail, InvitationSummary, MemberSummary, PasswordResetLinkResult, RoleSummary, ScheduleSummary } from "@erp/contracts";
-import { Loader2, MailPlus, Users } from "lucide-react";
+import { isNoEmail } from "@erp/contracts";
+import { Loader2, Mail, MailPlus, UserRound, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { BranchAccessPicker, toAccessPayload, type AccessValue } from "@/components/branch-access-picker";
 import { ChangePasswordButton } from "@/components/change-password";
 import { Modal } from "@/components/modal";
+import { InviteLinkResult } from "@/components/invite-link-result";
 import { ResetLinkResult } from "@/components/reset-link-result";
 import { btnPrimary, btnSecondary, Card, EmptyState, inputCls, StatusBadge } from "@/components/ui";
 import { bff, errorText, type ApiResult } from "@/lib/client-api";
@@ -39,6 +41,7 @@ export function UsersManager({ members, invitations, roles, branches, schedules,
   const router = useRouter();
   const [tab, setTab] = useState<"users" | "invitations">("users");
   const [inviting, setInviting] = useState(false);
+  const [inviteLink, setInviteLink] = useState<{ url: string; name: string; username: string | null; email: string | null } | null>(null);
   const [editing, setEditing] = useState<MemberSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -56,6 +59,18 @@ export function UsersManager({ members, invitations, roles, branches, schedules,
     setBusy(null);
     if (!r.ok) return setError(errorText(r));
     setResetLink(r.data);
+  }
+
+  /** Reenvía la invitación por correo; si el correo no sale (o no tiene correo) muestra el enlace nuevo, como en «restablecer contraseña». */
+  async function resend(i: InvitationSummary) {
+    if (i.noEmail && !window.confirm(`¿Generar un enlace nuevo para ${i.name}? El enlace anterior dejará de funcionar.`)) return;
+    setBusy(i.id); setError(null); setNotice(null);
+    const r = await bff<{ inviteUrl: string | null; emailSent: boolean | null }>(`/bff/api/admin/invitations/${i.id}/resend`, "POST");
+    setBusy(null);
+    if (!r.ok) return setError(errorText(r));
+    router.refresh();
+    if (r.data.inviteUrl) setInviteLink({ url: r.data.inviteUrl, name: i.noEmail ? i.name ?? "" : i.email, username: i.noEmail ? i.username : null, email: i.noEmail ? null : i.email });
+    else setNotice(`Reenviamos la invitación a ${i.email}.`);
   }
 
   async function act(key: string, call: () => Promise<ApiResult>, ok?: string) {
@@ -117,7 +132,7 @@ export function UsersManager({ members, invitations, roles, branches, schedules,
                         <p className="font-medium text-ink">
                           {m.name} {m.isYou && <span className="ml-1 text-xs font-normal text-ink-3">(tú)</span>}
                         </p>
-                        <p className="text-xs text-ink-2">{m.email}{m.username ? ` · @${m.username}` : ""}</p>
+                        <p className="text-xs text-ink-2">{isNoEmail(m.email) ? "Sin correo" : m.email}{m.username ? ` · @${m.username}` : ""}</p>
                       </td>
                       <td className="px-3">{m.role?.name ?? <span className="text-ink-3">Sin rol</span>}</td>
                       <td className="px-3">
@@ -176,7 +191,7 @@ export function UsersManager({ members, invitations, roles, branches, schedules,
               <tbody>
                 {invitations.map((i) => (
                   <tr key={i.id} className="h-[56px] border-b border-line-strong/40 text-body last:border-0 hover:bg-surface-muted">
-                    <td className="px-5 font-medium text-ink">{i.email}</td>
+                    <td className="px-5 font-medium text-ink">{i.noEmail ? <>{i.name}<span className="block text-xs font-normal text-ink-2">Sin correo · @{i.username}</span></> : i.email}</td>
                     <td className="px-3">{i.role.name}</td>
                     <td className="px-3">{i.allBranches ? <StatusBadge tone="info">Todas</StatusBadge> : i.branchCodes.join(", ")}</td>
                     <td className="px-3">
@@ -186,8 +201,8 @@ export function UsersManager({ members, invitations, roles, branches, schedules,
                       <td className="px-5">
                         <div className="flex justify-end gap-2">
                           <button className={`${btnSecondary} h-8 px-3`} disabled={busy === i.id}
-                            onClick={() => act(i.id, () => bff(`/bff/api/admin/invitations/${i.id}/resend`, "POST"), `Reenviamos la invitación a ${i.email}.`)}>
-                            Reenviar
+                            onClick={() => resend(i)}>
+                            {i.noEmail ? "Nuevo enlace" : "Reenviar"}
                           </button>
                           <button className={`${btnSecondary} h-8 px-3`} disabled={busy === i.id}
                             onClick={() => act(i.id, () => bff(`/bff/api/admin/invitations/${i.id}`, "DELETE"), "Invitación revocada.")}>
@@ -205,10 +220,17 @@ export function UsersManager({ members, invitations, roles, branches, schedules,
       </Card>
 
       <Modal open={resetLink !== null} onClose={() => setResetLink(null)} title="Restablecer contraseña">{resetLink && <ResetLinkResult r={resetLink} onClose={() => setResetLink(null)} />}</Modal>
+      <Modal open={inviteLink !== null} onClose={() => setInviteLink(null)} title="Enlace de activación">
+        {inviteLink && <InviteLinkResult url={inviteLink.url} name={inviteLink.name} username={inviteLink.username} email={inviteLink.email} onClose={() => setInviteLink(null)} />}
+      </Modal>
       <Modal open={inviting} onClose={() => setInviting(false)} title="Invitar usuario" size="lg">
         {inviting && (
           <InviteForm roles={assignable} branches={branches} canGrantAll={canGrantAll}
-            onDone={() => { setInviting(false); setTab("invitations"); setNotice("Invitación enviada por correo."); router.refresh(); }}
+            onDone={(r) => {
+              setInviting(false); setTab("invitations"); router.refresh();
+              if (r.inviteUrl) setInviteLink({ url: r.inviteUrl, name: r.noEmail ? r.name ?? "" : r.email, username: r.noEmail ? r.username : null, email: r.noEmail ? null : r.email });
+              else setNotice("Invitación enviada por correo.");
+            }}
             onCancel={() => setInviting(false)} />
         )}
       </Modal>
@@ -232,8 +254,11 @@ function initialAccess(m?: MemberSummary): AccessValue {
 
 function InviteForm({
   roles, branches, canGrantAll, onDone, onCancel,
-}: { roles: RoleSummary[]; branches: BranchDetail[]; canGrantAll: boolean; onDone: () => void; onCancel: () => void }) {
+}: { roles: RoleSummary[]; branches: BranchDetail[]; canGrantAll: boolean; onDone: (r: InvitationSummary) => void; onCancel: () => void }) {
+  const [mode, setMode] = useState<"EMAIL" | "LINK">("EMAIL");
   const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [username, setUsername] = useState("");
   const [roleId, setRoleId] = useState(roles.find((r) => !r.isSystemTemplate || r.code !== "admin")?.id ?? roles[0]?.id ?? "");
   const [access, setAccess] = useState<AccessValue>(initialAccess());
   const [busy, setBusy] = useState(false);
@@ -245,18 +270,39 @@ function InviteForm({
     const payload = toAccessPayload(access);
     if (!payload.allBranches && payload.branches.length === 0) return setError("Elige al menos una sucursal o acceso a todas.");
     setBusy(true);
-    const r = await bff("/bff/api/admin/invitations", "POST", { email, roleId, ...payload });
+    const r = await bff<InvitationSummary>("/bff/api/admin/invitations", "POST", mode === "EMAIL" ? { mode, email, roleId, ...payload } : { mode, name, username: username.trim().toLowerCase(), roleId, ...payload });
     setBusy(false);
-    if (r.ok) return onDone();
-    setError(r.status === 400 ? "Revisa el correo y los datos." : errorText(r));
+    if (r.ok) return onDone(r.data);
+    if ((r.data as { code?: string }).code === "USERNAME_TAKEN") return setError("Ese usuario de acceso ya está en uso. Elige otro.");
+    setError(r.status === 400 ? (mode === "EMAIL" ? "Revisa el correo y los datos." : "Revisa los datos: el usuario admite letras, números, punto, guion y guion bajo (3 a 32 caracteres).") : errorText(r));
   }
 
   return (
     <form onSubmit={submit} className="grid gap-5">
-      <p className="text-ink-2">Enviaremos un enlace por correo (vigente 7 días) para que la persona cree su cuenta o confirme la que ya tiene.</p>
-      <Field label="Correo electrónico">
-        <input className={inputCls} type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus autoCapitalize="none" />
-      </Field>
+      <fieldset className="grid gap-2 sm:grid-cols-2" aria-label="Cómo se activa el usuario">
+        {([["EMAIL", "Por correo", "Le enviamos un enlace por correo para que cree su cuenta.", Mail], ["LINK", "Sin correo", "Para quien no usa correo: te damos un enlace para entregárselo (WhatsApp, en persona).", UserRound]] as const).map(([v, t, d, Icon]) => (
+          <label key={v} className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${mode === v ? "border-brand bg-brand-soft" : "border-line-strong"}`}>
+            <input type="radio" name="invite-mode" className="mt-1 accent-brand" checked={mode === v} onChange={() => setMode(v)} />
+            <span><span className="flex items-center gap-1.5 text-[14px] font-medium text-ink"><Icon className="size-4" aria-hidden />{t}</span><span className="mt-0.5 block text-xs text-ink-2">{d}</span></span>
+          </label>
+        ))}
+      </fieldset>
+      {mode === "EMAIL" ? (
+        <>
+          <p className="text-ink-2">Enviaremos un enlace por correo (vigente 7 días) para que la persona cree su cuenta o confirme la que ya tiene.</p>
+          <Field label="Correo electrónico">
+            <input className={inputCls} type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus autoCapitalize="none" />
+          </Field>
+        </>
+      ) : (
+        <>
+          <p className="text-ink-2">No se envía ningún correo. Definas aquí su nombre y su usuario de acceso; luego recibirás un enlace de un solo uso (vigente 7 días) para que esa persona cree su contraseña.</p>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Nombre completo"><input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required minLength={2} maxLength={120} autoFocus autoComplete="off" /></Field>
+            <Field label="Usuario de acceso"><input className={inputCls} value={username} onChange={(e) => setUsername(e.target.value)} required minLength={3} maxLength={32} autoCapitalize="none" autoComplete="off" spellCheck={false} placeholder="Ej.: rosa.quispe" /></Field>
+          </div>
+        </>
+      )}
       <Field label="Rol">
         <select className={inputCls} value={roleId} onChange={(e) => setRoleId(e.target.value)} required>
           {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
@@ -266,7 +312,7 @@ function InviteForm({
       {error && <p role="alert" className="rounded-lg bg-danger-soft px-3.5 py-2.5 text-[13px] text-danger">{error}</p>}
       <div className="flex justify-end gap-2">
         <button type="button" className={btnSecondary} onClick={onCancel}>Cancelar</button>
-        <button className={btnPrimary} disabled={busy || !roleId}>{busy && <Loader2 className="size-4 animate-spin" aria-hidden />} Enviar invitación</button>
+        <button className={btnPrimary} disabled={busy || !roleId}>{busy && <Loader2 className="size-4 animate-spin" aria-hidden />} {mode === "EMAIL" ? "Enviar invitación" : "Crear y generar enlace"}</button>
       </div>
     </form>
   );
@@ -304,7 +350,7 @@ function EditForm({
 
   return (
     <form onSubmit={submit} className="grid gap-5">
-      <p className="text-ink-2">{member.email}</p>
+      <p className="text-ink-2">{isNoEmail(member.email) ? "Sin correo" : member.email}{member.username ? ` · @${member.username}` : ""}</p>
       <Field label="Rol">
         <select className={inputCls} value={roleId} onChange={(e) => setRoleId(e.target.value)}>
           {roleOptions.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}

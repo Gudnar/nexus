@@ -36,7 +36,7 @@ export function AcceptForm({ token, minLength }: { token: string; minLength: num
     setBusy(true);
     const r = await bff("/bff/public/invitation", "POST", {
       action: "accept", token, password,
-      ...(info.accountExists ? {} : { name, ...(username ? { username } : {}) }),
+      ...(info.accountExists || info.noEmail ? {} : { name, ...(username ? { username } : {}) }),
     });
     setBusy(false);
     if (r.ok) return setState("done");
@@ -78,9 +78,16 @@ export function AcceptForm({ token, minLength }: { token: string; minLength: num
     <form onSubmit={submit} className="space-y-4" noValidate>
       <div className="rounded-xl bg-[#f1f4fd] p-4 text-[14px] text-slate-700">
         <p><strong>{info!.tenantName}</strong> te invita como <strong>{info!.roleName}</strong>.</p>
-        <p className="mt-0.5 text-slate-500">{info!.email}</p>
+        <p className="mt-0.5 text-slate-500">{info!.noEmail ? `${info!.name} · usuario: ${info!.username}` : info!.email}</p>
       </div>
-      {info!.accountExists ? (
+      {info!.noEmail ? (
+        <>
+          <p className="text-[14px] text-slate-600">Crea tu contraseña. Después entrarás con el usuario <strong className="font-mono">{info!.username}</strong>.</p>
+          <PasswordInput value={password} onChange={setPassword} placeholder="Crea una contraseña" autoComplete="new-password" label="Contraseña" />
+          <PasswordInput value={confirm} onChange={setConfirm} placeholder="Repite la contraseña" autoComplete="new-password" label="Repite la contraseña" />
+          <p className="text-[13px] text-slate-500">Mínimo {minLength} caracteres. No uses tu usuario ni contraseñas comunes.</p>
+        </>
+      ) : info!.accountExists ? (
         <>
           <p className="text-[14px] text-slate-600">Ya tienes una cuenta con este correo. Confirma con tu contraseña para añadir esta empresa.</p>
           <PasswordInput value={password} onChange={setPassword} />

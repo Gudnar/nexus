@@ -622,6 +622,9 @@ model Invitation {
   acceptedAt  DateTime? @map("accepted_at")
   revokedAt   DateTime? @map("revoked_at")
   createdAt   DateTime  @default(now()) @map("created_at")
+  /// Solo en invitaciones sin correo: nombre y usuario de acceso definidos por el administrador.
+  inviteeName String?   @map("invitee_name")
+  username    String?
 
   tenant   Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   role     Role               @relation(fields: [tenantId, roleId], references: [tenantId, id], onDelete: Restrict)

@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import type { PasswordResetLinkResult } from "@erp/contracts";
+import { isNoEmail, type PasswordResetLinkResult } from "@erp/contracts";
 import { uuidv7, withUserContext } from "@erp/db";
 import { AppConfig } from "../config";
 import type { Db } from "../db";
@@ -30,7 +30,7 @@ export class ResetLinkService {
       data: { id: uuidv7(), userId: user.id, purpose: "PASSWORD_RESET", tokenHash: hash, expiresAt: new Date(Date.now() + RESET_LINK_TTL_H * 3_600_000) },
     });
     const url = `${this.config.appPublicUrl}/reset-password?token=${token}`;
-    const emailSent = await this.mail.sendPasswordReset(user.email, user.name, url, RESET_LINK_TTL_H * 60).then(() => true, () => false);
+    const emailSent = isNoEmail(user.email) ? false : await this.mail.sendPasswordReset(user.email, user.name, url, RESET_LINK_TTL_H * 60).then(() => true, () => false);
     return { resetUrl: memberships <= 1 ? url : null, emailSent, expiresInHours: RESET_LINK_TTL_H, userName: user.name, email: user.email };
   }
 }

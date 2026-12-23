@@ -198,7 +198,7 @@ describe("invitaciones y alta de usuarios", () => {
     const created = await api(admin, "POST", "/admin/invitations", { email: "reenviar@test.local", roleId: roles["seller"], branches: [{ branchId: world.a1 }] });
     const old = inviteToken();
     mailbox().length = 0;
-    assert.equal((await api(admin, "POST", `/admin/invitations/${created.json.id}/resend`)).status, 204);
+    assert.equal((await api(admin, "POST", `/admin/invitations/${created.json.id}/resend`)).status, 200);
     const fresh = inviteToken();
     assert.notEqual(fresh, old);
     assert.equal((await call("POST", "/api/v1/public/invitations/info", { body: { token: old } })).status, 400);

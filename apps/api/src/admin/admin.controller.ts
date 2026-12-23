@@ -76,7 +76,7 @@ export class AdminMembersController {
   }
 
   @Post("invitations/:id/resend")
-  @HttpCode(204)
+  @HttpCode(200)
   @RequirePermission("users.manage")
   resend(@Ctx() ctx: RequestContext, @Param("id", uuid) id: string) {
     return this.members.resendInvitation(ctx, id);

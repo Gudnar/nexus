@@ -177,6 +177,10 @@ export const Username = z
   .toLowerCase()
   .regex(USERNAME_RE, 'Usa 3 a 32 caracteres: letras, números, punto, guion o guion bajo');
 
+/** Las cuentas sin correo usan un marcador «usuario@sin-correo.invalid» (dominio reservado: nunca recibe mensajes). */
+export const NO_EMAIL_DOMAIN = "sin-correo.invalid";
+export const isNoEmail = (email: string | null | undefined): boolean => !!email && email.toLowerCase().endsWith("@" + NO_EMAIL_DOMAIN);
+
 export const UpdateProfileRequest = z.object({
   name: z.string().trim().min(2).max(120).optional(),
   /** null elimina el alias. */
@@ -282,11 +286,18 @@ export const BranchAccessInput = z.object({
 });
 
 export const InviteUserRequest = BranchAccessInput.extend({
-  email: z.string().trim().toLowerCase().email().max(254),
+  /** EMAIL: la invitación se envía por correo. LINK: usuario sin correo; el sistema entrega un enlace para compartir. */
+  mode: z.enum(["EMAIL", "LINK"]).default("EMAIL"),
+  email: z.string().trim().toLowerCase().email().max(254).optional(),
+  /** Solo en LINK: nombre y usuario de acceso de la persona. */
+  name: z.string().trim().min(2).max(120).optional(),
+  username: Username.optional(),
   roleId: Uuid,
-}).refine((v) => v.allBranches || v.branches.length > 0, {
-  message: "Indica al menos una sucursal o acceso a todas",
-  path: ["branches"],
+}).superRefine((v, ctx) => {
+  if (!v.allBranches && v.branches.length === 0) ctx.addIssue({ code: "custom", message: "Indica al menos una sucursal o acceso a todas", path: ["branches"] });
+  if (v.mode === "EMAIL" && !v.email) ctx.addIssue({ code: "custom", message: "Indica el correo", path: ["email"] });
+  if (v.mode === "LINK" && !v.name) ctx.addIssue({ code: "custom", message: "Indica el nombre", path: ["name"] });
+  if (v.mode === "LINK" && !v.username) ctx.addIssue({ code: "custom", message: "Indica el usuario de acceso", path: ["username"] });
 });
 export type InviteUserRequest = z.infer<typeof InviteUserRequest>;
 
@@ -325,6 +336,14 @@ export const MemberSummary = z.object({
 export type MemberSummary = z.infer<typeof MemberSummary>;
 
 export const InvitationSummary = z.object({
+  /** Invitación sin correo: nombre y usuario definidos por el administrador. */
+  noEmail: z.boolean(),
+  name: z.string().nullable(),
+  username: z.string().nullable(),
+  /** Enlace para compartir: solo viene al crear o regenerar una invitación sin correo; después ya no se puede recuperar. */
+  inviteUrl: z.string().nullable(),
+  /** Con correo: true si el correo realmente salió; false si no se pudo (o el servidor no tiene correo configurado) y por eso se muestra el enlace. null = sin correo / listado. */
+  emailSent: z.boolean().nullable(),
   id: Uuid,
   email: z.string(),
   role: z.object({ id: Uuid, name: z.string() }),
@@ -363,6 +382,10 @@ export type PermissionInfo = z.infer<typeof PermissionInfo>;
 export const InvitationInfo = z.object({
   tenantName: z.string(),
   email: z.string(),
+  /** Invitación sin correo: nombre y usuario ya definidos por el administrador; la persona solo elige su contraseña. */
+  noEmail: z.boolean(),
+  name: z.string().nullable(),
+  username: z.string().nullable(),
   roleName: z.string(),
   /** true: ya tiene cuenta, confirma con su contraseña; false: debe crear su cuenta. */
   accountExists: z.boolean(),

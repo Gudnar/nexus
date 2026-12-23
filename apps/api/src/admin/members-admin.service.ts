@@ -1,6 +1,7 @@
 import { effectiveIdle } from "../access/idle";
 import { Inject, Injectable } from "@nestjs/common";
 import type { InvitationSummary, PasswordResetLinkResult, InviteUserRequest, MemberSummary, UpdateMemberRequest } from "@erp/contracts";
+import { NO_EMAIL_DOMAIN, isNoEmail } from "@erp/contracts";
 import { uuidv7, writeAudit, type Tx } from "@erp/db";
 import { DB, type Db } from "../db";
 import type { RequestContext } from "../common/request-context";
@@ -198,7 +199,7 @@ export class MembersAdminService {
         where: { acceptedAt: null, revokedAt: null },
         orderBy: { createdAt: "desc" },
         select: {
-          id: true, email: true, allBranches: true, expiresAt: true, createdAt: true,
+          id: true, email: true, allBranches: true, expiresAt: true, createdAt: true, inviteeName: true, username: true,
           role: { select: { id: true, name: true } },
           branches: { select: { branchId: true, branch: { select: { code: true } } } },
         },
@@ -212,6 +213,7 @@ export class MembersAdminService {
           branchCodes: r.branches.map((b) => b.branch.code).sort(),
           expiresAt: r.expiresAt.toISOString(), createdAt: r.createdAt.toISOString(),
           state: r.expiresAt > now ? ("PENDING" as const) : ("EXPIRED" as const),
+          noEmail: isNoEmail(r.email), name: r.inviteeName, username: r.username, inviteUrl: null, emailSent: null,
         }));
     });
   }
@@ -229,7 +231,13 @@ export class MembersAdminService {
       assertBranchesAssignable(actor, branchIds);
       if (branchIds.length && (await tx.branch.count({ where: { id: { in: branchIds } } })) !== new Set(branchIds).size) throw notFound("Sucursal");
 
-      if (await tx.membership.findFirst({ where: { user: { email: req.email } }, select: { id: true } })) {
+      const link = req.mode === "LINK";
+      // Sin correo: la cuenta usa un marcador derivado del usuario de acceso (que es único en todo el sistema).
+      const email = link ? req.username! + "@" + NO_EMAIL_DOMAIN : req.email!;
+      if (link && (await this.db.user.findUnique({ where: { username: req.username! }, select: { id: true } }))) {
+        throw conflict("USERNAME_TAKEN", "Ese usuario de acceso ya está en uso. Elige otro.");
+      }
+      if (await tx.membership.findFirst({ where: { user: { email } }, select: { id: true } })) {
         throw conflict("ALREADY_MEMBER", "Esa persona ya pertenece a la empresa.");
       }
       const info = await ctx.tenantInfo();
@@ -237,16 +245,19 @@ export class MembersAdminService {
       if (maxUsers !== undefined) {
         const used =
           (await tx.membership.count({ where: { status: { in: ["ACTIVE", "INVITED"] } } })) +
-          (await tx.invitation.count({ where: { acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() }, email: { not: req.email } } }));
+          (await tx.invitation.count({ where: { acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() }, email: { not: email } } }));
         if (used >= maxUsers) throw conflict("PLAN_LIMIT", `Tu plan permite hasta ${maxUsers} usuarios.`);
       }
 
-      await tx.invitation.updateMany({ where: { email: req.email, acceptedAt: null, revokedAt: null }, data: { revokedAt: new Date() } });
+      await tx.invitation.updateMany({ where: { email, acceptedAt: null, revokedAt: null }, data: { revokedAt: new Date() } });
       const id = uuidv7();
       const { token, hash } = this.makeToken(ctx.auth.tenantId);
       const expiresAt = new Date(Date.now() + INVITE_DAYS * 86_400_000);
       await tx.invitation.create({
-        data: { id, tenantId: ctx.auth.tenantId, email: req.email, roleId: role.id, allBranches: req.allBranches, tokenHash: hash, invitedById: ctx.auth.userId, expiresAt },
+        data: {
+          id, tenantId: ctx.auth.tenantId, email, roleId: role.id, allBranches: req.allBranches, tokenHash: hash, invitedById: ctx.auth.userId, expiresAt,
+          ...(link ? { inviteeName: req.name!, username: req.username! } : {}),
+        },
       });
       if (branchIds.length) {
         await tx.invitationBranch.createMany({
@@ -255,20 +266,31 @@ export class MembersAdminService {
       }
       await writeAudit(tx, ctx.auth.tenantId, {
         action: "user.invited", entityType: "invitation", entityId: id, actorUserId: ctx.auth.userId,
-        after: { email: req.email, role: role.name, allBranches: req.allBranches, branches: branchIds.length },
+        after: { email, noEmail: link, role: role.name, allBranches: req.allBranches, branches: branchIds.length },
       });
 
-      const inviter = await this.db.user.findUniqueOrThrow({ where: { id: ctx.auth.userId }, select: { name: true } });
-      await this.mail
-        .sendInvitation(req.email, info.legalName, inviter.name, role.name, this.inviteUrl(token), INVITE_DAYS)
-        .catch(() => undefined);
+      // Como en el restablecimiento de contraseña: si el correo no pudo salir (o el servidor no tiene correo real), se entrega el enlace en pantalla.
+      let emailSent: boolean | null = null;
+      if (!link) {
+        const inviter = await this.db.user.findUniqueOrThrow({ where: { id: ctx.auth.userId }, select: { name: true } });
+        emailSent = await this.mail
+          .sendInvitation(email, info.legalName, inviter.name, role.name, this.inviteUrl(token), INVITE_DAYS)
+          .then(() => this.mail.isReal, () => false);
+      }
+      const showLink = link || !emailSent;
+      if (showLink) {
+        await writeAudit(tx, ctx.auth.tenantId, { action: "user.invitation_link_shown", entityType: "invitation", entityId: id, actorUserId: ctx.auth.userId, after: { email, emailSent } });
+      }
 
       const codes = branchIds.length
         ? (await tx.branch.findMany({ where: { id: { in: branchIds } }, select: { code: true } })).map((b) => b.code).sort()
         : [];
       return {
-        id, email: req.email, role, allBranches: req.allBranches, branchCodes: codes,
+        id, email, role, allBranches: req.allBranches, branchCodes: codes,
         expiresAt: expiresAt.toISOString(), createdAt: new Date().toISOString(), state: "PENDING" as const,
+        noEmail: link, name: link ? req.name! : null, username: link ? req.username! : null,
+        // El enlace solo se muestra aquí, una vez: en la base queda únicamente su huella.
+        inviteUrl: showLink ? this.inviteUrl(token) : null, emailSent,
       };
     });
   }
@@ -285,7 +307,8 @@ export class MembersAdminService {
   }
 
   /** Nuevo enlace (el anterior deja de servir) y nueva vigencia. */
-  resendInvitation(ctx: RequestContext, id: string): Promise<void> {
+  /** Con correo: lo reenvía. Sin correo: genera un enlace nuevo (el anterior deja de servir) y lo devuelve. */
+  resendInvitation(ctx: RequestContext, id: string): Promise<{ inviteUrl: string | null; emailSent: boolean | null }> {
     return ctx.run(async (tx) => {
       const actor = await loadActor(ctx, tx);
       const inv = await this.visibleInvitation(tx, actor, id);
@@ -296,10 +319,14 @@ export class MembersAdminService {
         tx.role.findUniqueOrThrow({ where: { id: inv.roleId }, select: { name: true } }),
         this.db.user.findUniqueOrThrow({ where: { id: ctx.auth.userId }, select: { name: true } }),
       ]);
-      await this.mail.sendInvitation(inv.email, info.legalName, inviter.name, role.name, this.inviteUrl(token), INVITE_DAYS).catch(() => undefined);
+      const noEmail = isNoEmail(inv.email);
+      const emailSent = noEmail
+        ? null
+        : await this.mail.sendInvitation(inv.email, info.legalName, inviter.name, role.name, this.inviteUrl(token), INVITE_DAYS).then(() => this.mail.isReal, () => false);
       await writeAudit(tx, ctx.auth.tenantId, {
-        action: "user.invitation_resent", entityType: "invitation", entityId: id, actorUserId: ctx.auth.userId, after: { email: inv.email },
+        action: "user.invitation_resent", entityType: "invitation", entityId: id, actorUserId: ctx.auth.userId, after: { email: inv.email, noEmail, emailSent, linkShown: noEmail || !emailSent },
       });
+      return { inviteUrl: noEmail || !emailSent ? this.inviteUrl(token) : null, emailSent };
     });
   }
 
