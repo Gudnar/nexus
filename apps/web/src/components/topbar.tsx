@@ -17,7 +17,7 @@ export interface TopbarProps {
   branches: { id: string; code: string; name: string }[];
   /** true si puede consultar "Todas las sucursales" y tiene más de una. */
   canViewAll: boolean;
-  user: { name: string; email: string };
+  user: { name: string; email: string; canChangePassword: boolean };
   onMenu: () => void;
   menuIcon: ReactNode;
 }
@@ -127,7 +127,7 @@ function BranchSelector({
   );
 }
 
-function UserMenu({ user }: { user: { name: string; email: string } }) {
+function UserMenu({ user }: { user: { name: string; email: string; canChangePassword: boolean } }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -158,7 +158,9 @@ function UserMenu({ user }: { user: { name: string; email: string } }) {
             <p className="truncate font-medium text-ink">{user.name}</p>
             <p className="truncate text-xs text-ink-2">{user.email}</p>
           </div>
-          <div role="menuitem" className="mt-1.5"><ChangePasswordButton className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-[13px] text-body hover:bg-surface-muted" label="Cambiar mi contraseña" /></div>
+          {user.canChangePassword && (
+            <div role="menuitem" className="mt-1.5"><ChangePasswordButton className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-[13px] text-body hover:bg-surface-muted" label="Cambiar mi contraseña" /></div>
+          )}
           <button
             role="menuitem"
             onClick={logout}

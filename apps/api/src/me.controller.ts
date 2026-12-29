@@ -1,5 +1,6 @@
 import { Controller, Get, Inject } from "@nestjs/common";
 import type { MeResponse } from "@erp/contracts";
+import { canChangePasswordFor } from "./access/password-change";
 import { Ctx } from "./common/decorators";
 import type { RequestContext } from "./common/request-context";
 import { DB, type Db } from "./db";
@@ -19,6 +20,7 @@ export class MeController {
       where: { id: ctx.auth.tenantId },
       select: { id: true, slug: true, legalName: true },
     });
+    const canChangePassword = await canChangePasswordFor(this.db, ctx.auth.tenantId, ctx.auth.membershipId);
     return ctx.run(async (tx) => {
       const m = await tx.membership.findUniqueOrThrow({
         where: { id: ctx.auth.membershipId },
@@ -33,6 +35,7 @@ export class MeController {
       return {
         user, tenant, membershipId: m.id, allBranches: m.allBranches,
         defaultBranchId: m.defaultBranchId, permissions, branches,
+        canChangePassword,
       };
     });
   }

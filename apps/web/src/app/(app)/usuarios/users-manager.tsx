@@ -33,11 +33,12 @@ interface Props {
   myPermissions: string[];
   canManage: boolean;
   canGrantAll: boolean;
+  canChangeOwnPassword: boolean;
 }
 
 const dateFmt = new Intl.DateTimeFormat("es-BO", { dateStyle: "medium", timeZone: "America/La_Paz" });
 
-export function UsersManager({ members, invitations, roles, branches, schedules, myPermissions, canManage, canGrantAll }: Props) {
+export function UsersManager({ members, invitations, roles, branches, schedules, myPermissions, canManage, canGrantAll, canChangeOwnPassword }: Props) {
   const router = useRouter();
   const [tab, setTab] = useState<"users" | "invitations">("users");
   const [inviting, setInviting] = useState(false);
@@ -101,7 +102,7 @@ export function UsersManager({ members, invitations, roles, branches, schedules,
             ))}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <ChangePasswordButton />
+            {canChangeOwnPassword && <ChangePasswordButton />}
             {canManage && (
               <button className={btnPrimary} onClick={() => setInviting(true)}>
                 <MailPlus className="size-4" aria-hidden /> Invitar usuario
@@ -146,6 +147,7 @@ export function UsersManager({ members, invitations, roles, branches, schedules,
                           {m.mfaEnabled && <StatusBadge tone="info">MFA</StatusBadge>}
                           {m.schedule && <StatusBadge tone="warning">Horario: {m.schedule.name}</StatusBadge>}
                           {m.effectiveIdleMinutes != null && <StatusBadge tone="neutral">Inactividad: {formatIdle(m.effectiveIdleMinutes)}</StatusBadge>}
+                          {!m.effectiveCanChangePassword && <StatusBadge tone="warning">Sin cambio de contraseña</StatusBadge>}
                         </span>
                       </td>
                       {canManage && (
@@ -324,6 +326,7 @@ function EditForm({
   const [roleId, setRoleId] = useState(member.role?.id ?? "");
   const [scheduleId, setScheduleId] = useState(member.schedule?.id ?? "");
   const [idle, setIdle] = useState(idleText(member.idleTimeoutMinutes));
+  const [pwd, setPwd] = useState(member.canChangePassword == null ? "" : member.canChangePassword ? "yes" : "no");
   const [access, setAccess] = useState<AccessValue>(initialAccess(member));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -337,9 +340,11 @@ function EditForm({
     if (!payload.allBranches && payload.branches.length === 0) return setError("Elige al menos una sucursal o acceso a todas.");
     const idleMinutes = parseIdle(idle);
     if (Number.isNaN(idleMinutes)) return setError("La inactividad debe ser un número entero de minutos entre 1 y 1440.");
+    const pwdValue = pwd === "" ? null : pwd === "yes";
     setBusy(true);
     const r = await bff(`/bff/api/admin/users/${member.membershipId}`, "PATCH", {
       ...(idleMinutes !== member.idleTimeoutMinutes ? { idleTimeoutMinutes: idleMinutes } : {}),
+      ...(pwdValue !== member.canChangePassword ? { canChangePassword: pwdValue } : {}),
       ...(roleId && roleId !== member.role?.id ? { roleId } : {}), ...payload,
       ...(scheduleId !== (member.schedule?.id ?? "") ? { scheduleId: scheduleId || null } : {}),
     });
@@ -365,6 +370,14 @@ function EditForm({
       <IdleField value={idle} onChange={setIdle}
         emptyLabel={member.effectiveIdleMinutes != null ? `Según su rol: ${formatIdle(member.effectiveIdleMinutes)}` : "Según su rol (sin límite)"}
         hint="Vacío = rige el tiempo de su rol. Un valor aquí tiene prioridad sobre el del rol." />
+      <Field label="Cambio de su propia contraseña">
+        <select className={inputCls} value={pwd} onChange={(e) => setPwd(e.target.value)}>
+          <option value="">Según su rol</option>
+          <option value="yes">Permitido</option>
+          <option value="no">No permitido</option>
+        </select>
+        <span className="mt-1 block text-xs text-ink-3">Los administradores siempre pueden. Una excepción aquí tiene prioridad sobre la de su rol.</span>
+      </Field>
       <BranchAccessPicker branches={branches} value={access} onChange={setAccess} canGrantAll={canGrantAll} />
       {error && <p role="alert" className="rounded-lg bg-danger-soft px-3.5 py-2.5 text-[13px] text-danger">{error}</p>}
       <div className="flex justify-end gap-2">

@@ -77,6 +77,7 @@ function RoleEditor({
   const [name, setName] = useState(role?.name ?? "");
   const [perms, setPerms] = useState<Set<string>>(new Set(role?.permissions ?? []));
   const [idle, setIdle] = useState(idleText(role?.idleTimeoutMinutes));
+  const [canChangePassword, setCanChangePassword] = useState(role?.canChangePassword ?? true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -94,7 +95,7 @@ function RoleEditor({
     setSaved(false);
     const idleMinutes = parseIdle(idle);
     if (Number.isNaN(idleMinutes)) { setBusy(false); return setError("La inactividad debe ser un número entero de minutos entre 1 y 1440."); }
-    const body = { name, permissions: [...perms], idleTimeoutMinutes: idleMinutes };
+    const body = { name, permissions: [...perms], idleTimeoutMinutes: idleMinutes, canChangePassword };
     const r = role ? await bff<{ id: string }>(`/bff/api/admin/roles/${role.id}`, "PATCH", body) : await bff<{ id: string }>("/bff/api/admin/roles", "POST", body);
     setBusy(false);
     if (r.ok) { setSaved(true); onSaved(role ? undefined : r.data.id); }
@@ -125,9 +126,17 @@ function RoleEditor({
           </div>
         </div>
 
-        <div className="max-w-sm">
+        <div className="grid gap-5 md:grid-cols-2">
           <IdleField value={idle} onChange={setIdle} emptyLabel="Sin límite" disabled={readOnly}
             hint="Si la persona no hace nada durante este tiempo, se cierra su sesión. Un usuario puede tener su propio valor; si tiene varios roles rige el más corto." />
+          <label className={`flex items-start gap-2.5 text-[13px] ${readOnly ? "text-ink-2" : "cursor-pointer text-body"}`}>
+            <input type="checkbox" className="mt-0.5 size-4 accent-brand" checked={canChangePassword} disabled={readOnly}
+              onChange={(e) => setCanChangePassword(e.target.checked)} />
+            <span>
+              <span className="block text-xs font-medium text-ink-2">Puede cambiar su propia contraseña</span>
+              <span className="mt-1 block text-xs text-ink-3">Si lo desmarcas, quienes tengan este rol no verán la opción «Cambiar mi contraseña». Un usuario puede tener una excepción propia. Los administradores siempre pueden.</span>
+            </span>
+          </label>
         </div>
 
         {outranked && (

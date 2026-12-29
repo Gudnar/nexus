@@ -46,6 +46,8 @@ export const MeResponse = z.object({
   defaultBranchId: z.string().uuid().nullable(),
   permissions: z.array(z.string()),
   branches: z.array(BranchSummary),
+  /** Si puede cambiar su propia contraseña (depende de su rol y de la excepción del usuario; los administradores siempre). */
+  canChangePassword: z.boolean(),
 });
 export type MeResponse = z.infer<typeof MeResponse>;
 
@@ -310,6 +312,8 @@ export const UpdateMemberRequest = z.object({
   scheduleId: Uuid.nullable().optional(),
   /** Minutos de inactividad antes de cerrar la sesión de este usuario (1–1440). null = según sus roles. */
   idleTimeoutMinutes: IdleMinutes.nullable().optional(),
+  /** Cambio de contraseña propio: true/false = excepción de este usuario; null = según sus roles. */
+  canChangePassword: z.boolean().nullable().optional(),
   status: z.enum(["ACTIVE", "SUSPENDED"]).optional(),
   allBranches: z.boolean().optional(),
   branches: z.array(z.object({ branchId: Uuid, accessLevel: AccessLevel.default("OPERATE") })).max(200).optional(),
@@ -331,6 +335,9 @@ export const MemberSummary = z.object({
   /** Inactividad propia (null = según roles) y la que realmente rige (la propia, o la del rol más estricto; null = sin límite). */
   idleTimeoutMinutes: z.number().int().nullable(),
   effectiveIdleMinutes: z.number().int().nullable(),
+  /** Excepción propia (null = según roles) y lo que realmente rige. */
+  canChangePassword: z.boolean().nullable(),
+  effectiveCanChangePassword: z.boolean(),
   isYou: z.boolean(),
 });
 export type MemberSummary = z.infer<typeof MemberSummary>;
@@ -360,6 +367,8 @@ export const RoleInput = z.object({
   permissions: z.array(z.string().min(3).max(80)).max(200),
   /** Minutos de inactividad antes de cerrar la sesión de quienes tienen este rol (1–1440). null = sin límite. */
   idleTimeoutMinutes: IdleMinutes.nullable().optional(),
+  /** Si false, quienes tienen este rol no pueden cambiar su contraseña (administradores siempre pueden). */
+  canChangePassword: z.boolean().optional(),
 });
 export type RoleInput = z.infer<typeof RoleInput>;
 export const RolePatch = RoleInput.partial();
@@ -373,6 +382,7 @@ export const RoleSummary = z.object({
   permissions: z.array(z.string()),
   members: z.number().int(),
   idleTimeoutMinutes: z.number().int().nullable(),
+  canChangePassword: z.boolean(),
 });
 export type RoleSummary = z.infer<typeof RoleSummary>;
 

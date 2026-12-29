@@ -34,6 +34,7 @@ export default async function UsersPage() {
         myPermissions={me.permissions}
         canManage={perms.has("users.manage")}
         canGrantAll={me.allBranches}
+        canChangeOwnPassword={me.canChangePassword}
       />
     </>
   );

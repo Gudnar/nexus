@@ -1,4 +1,5 @@
 import { effectiveIdle } from "../access/idle";
+import { effectiveCanChangePassword } from "../access/password-change";
 import { Inject, Injectable } from "@nestjs/common";
 import type { InvitationSummary, PasswordResetLinkResult, InviteUserRequest, MemberSummary, UpdateMemberRequest } from "@erp/contracts";
 import { NO_EMAIL_DOMAIN, isNoEmail } from "@erp/contracts";
@@ -23,10 +24,19 @@ async function loadMembers(tx: Tx, where: object) {
     where,
     orderBy: [{ createdAt: "asc" }],
     select: {
-      id: true, userId: true, status: true, allBranches: true, idleTimeoutMinutes: true,
+      id: true, userId: true, status: true, allBranches: true, idleTimeoutMinutes: true, canChangePassword: true,
       schedule: { select: { id: true, name: true } },
       user: { select: { name: true, email: true, username: true, mfaEnabled: true } },
-      roles: { select: { role: { select: { id: true, code: true, name: true, idleTimeoutMinutes: true } } } },
+      roles: {
+        select: {
+          role: {
+            select: {
+              id: true, code: true, name: true, idleTimeoutMinutes: true, canChangePassword: true,
+              permissions: { select: { permission: { select: { code: true } } } },
+            },
+          },
+        },
+      },
       branchAccesses: { select: { branchId: true, accessLevel: true, branch: { select: { code: true } } } },
     },
   });
@@ -48,6 +58,11 @@ const toSummary = (m: MemberRow, youId: string): MemberSummary => ({
   schedule: m.schedule,
   idleTimeoutMinutes: m.idleTimeoutMinutes,
   effectiveIdleMinutes: effectiveIdle(m.idleTimeoutMinutes, m.roles.map((r) => r.role.idleTimeoutMinutes)),
+  canChangePassword: m.canChangePassword,
+  effectiveCanChangePassword: effectiveCanChangePassword(
+    m.canChangePassword,
+    m.roles.map((r) => ({ canChangePassword: r.role.canChangePassword, permissions: r.role.permissions.map((p) => p.permission.code) })),
+  ),
   isYou: m.userId === youId,
 });
 
@@ -105,6 +120,10 @@ export class MembersAdminService {
 
       if (req.idleTimeoutMinutes !== undefined) {
         await tx.membership.update({ where: { id: membershipId }, data: { idleTimeoutMinutes: req.idleTimeoutMinutes } });
+      }
+
+      if (req.canChangePassword !== undefined) {
+        await tx.membership.update({ where: { id: membershipId }, data: { canChangePassword: req.canChangePassword } });
       }
 
       if (req.status !== undefined && req.status !== target.status) {

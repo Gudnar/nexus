@@ -1,4 +1,5 @@
-import { ConflictException, Inject, Injectable, UnauthorizedException } from "@nestjs/common";
+import { ConflictException, ForbiddenException, Inject, Injectable, UnauthorizedException } from "@nestjs/common";
+import { canChangePasswordFor } from "../access/password-change";
 import type { SecurityOverview, UpdateProfileRequest } from "@erp/contracts";
 import { AuthService } from "../auth/auth.service";
 import { PasswordService } from "../auth/password.service";
@@ -49,7 +50,10 @@ export class AccountService {
   }
 
   /** Cambia la contraseña y cierra las demás sesiones (la actual se conserva). */
-  async changePassword(userId: string, sessionId: string, current: string, next: string): Promise<void> {
+  async changePassword(userId: string, sessionId: string, current: string, next: string, who: { tenantId: string; membershipId: string }): Promise<void> {
+    if (!(await canChangePasswordFor(this.db, who.tenantId, who.membershipId))) {
+      throw new ForbiddenException({ code: "PASSWORD_CHANGE_DISABLED", message: "Tu cuenta no tiene habilitado el cambio de contraseña. Pídelo a un administrador." });
+    }
     this.limiter.consume(`reauth:${userId}`, 8, 5 * 60_000);
     const user = await this.db.user.findUniqueOrThrow({ where: { id: userId } });
     if (!(await this.passwords.verify(user.passwordHash, current))) {

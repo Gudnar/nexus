@@ -15,7 +15,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       currentBranch={branch}
       branches={me.branches.map((b) => ({ id: b.id, code: b.code, name: b.name }))}
       canViewAll={me.branches.length > 1}
-      user={{ name: me.user.name, email: me.user.email }}
+      user={{ name: me.user.name, email: me.user.email, canChangePassword: me.canChangePassword }}
     >
       {children}
     </AppShell>

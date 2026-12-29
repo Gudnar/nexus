@@ -28,13 +28,13 @@ export class RolesAdminService {
       const rows = await tx.role.findMany({
         orderBy: [{ isSystemTemplate: "desc" }, { name: "asc" }],
         select: {
-          id: true, code: true, name: true, isSystemTemplate: true, idleTimeoutMinutes: true,
+          id: true, code: true, name: true, isSystemTemplate: true, idleTimeoutMinutes: true, canChangePassword: true,
           permissions: { select: { permission: { select: { code: true } } } },
           _count: { select: { userRoles: true } },
         },
       });
       return rows.map((r) => ({
-        id: r.id, code: r.code, name: r.name, isSystemTemplate: r.isSystemTemplate, idleTimeoutMinutes: r.idleTimeoutMinutes,
+        id: r.id, code: r.code, name: r.name, isSystemTemplate: r.isSystemTemplate, idleTimeoutMinutes: r.idleTimeoutMinutes, canChangePassword: r.canChangePassword,
         permissions: r.permissions.map((p) => p.permission.code).sort(), members: r._count.userRoles,
       }));
     });
@@ -51,19 +51,19 @@ export class RolesAdminService {
         code = `${slug(input.name).slice(0, 36)}_${i}`;
       }
       const id = uuidv7();
-      await tx.role.create({ data: { id, tenantId: ctx.auth.tenantId, code, name: input.name, isSystemTemplate: false, idleTimeoutMinutes: input.idleTimeoutMinutes ?? null } });
+      await tx.role.create({ data: { id, tenantId: ctx.auth.tenantId, code, name: input.name, isSystemTemplate: false, idleTimeoutMinutes: input.idleTimeoutMinutes ?? null, canChangePassword: input.canChangePassword ?? true } });
       await this.setPermissions(tx, ctx.auth.tenantId, id, perms);
       await writeAudit(tx, ctx.auth.tenantId, {
         action: "role.created", entityType: "role", entityId: id, actorUserId: ctx.auth.userId, after: { name: input.name, permissions: perms.length },
       });
-      return { id, code, name: input.name, isSystemTemplate: false, idleTimeoutMinutes: input.idleTimeoutMinutes ?? null, permissions: [...perms].sort(), members: 0 };
+      return { id, code, name: input.name, isSystemTemplate: false, idleTimeoutMinutes: input.idleTimeoutMinutes ?? null, canChangePassword: input.canChangePassword ?? true, permissions: [...perms].sort(), members: 0 };
     });
   }
 
   update(ctx: RequestContext, id: string, patch: RolePatch): Promise<RoleSummary> {
     return ctx.run(async (tx) => {
       const actor = await loadActor(ctx, tx);
-      const role = await tx.role.findUnique({ where: { id }, select: { id: true, code: true, name: true, isSystemTemplate: true, idleTimeoutMinutes: true } });
+      const role = await tx.role.findUnique({ where: { id }, select: { id: true, code: true, name: true, isSystemTemplate: true, idleTimeoutMinutes: true, canChangePassword: true } });
       if (!role) throw notFound("Rol");
       const current = await rolePermissionCodes(tx, id);
       // No se puede editar un rol más poderoso que uno mismo.
@@ -81,15 +81,17 @@ export class RolesAdminService {
       }
       if (patch.name !== undefined) await tx.role.update({ where: { id }, data: { name: patch.name } });
       if (patch.idleTimeoutMinutes !== undefined) await tx.role.update({ where: { id }, data: { idleTimeoutMinutes: patch.idleTimeoutMinutes } });
+      if (patch.canChangePassword !== undefined) await tx.role.update({ where: { id }, data: { canChangePassword: patch.canChangePassword } });
+      const canChangePassword = patch.canChangePassword ?? role.canChangePassword;
       const idle = patch.idleTimeoutMinutes !== undefined ? patch.idleTimeoutMinutes : role.idleTimeoutMinutes;
 
       await assertHasManager(tx);
       await writeAudit(tx, ctx.auth.tenantId, {
         action: "role.updated", entityType: "role", entityId: id, actorUserId: ctx.auth.userId,
-        before: { name: role.name, permissions: current.size, idleTimeoutMinutes: role.idleTimeoutMinutes }, after: { name: patch.name ?? role.name, permissions: next.length, idleTimeoutMinutes: idle },
+        before: { name: role.name, permissions: current.size, idleTimeoutMinutes: role.idleTimeoutMinutes, canChangePassword: role.canChangePassword }, after: { name: patch.name ?? role.name, permissions: next.length, idleTimeoutMinutes: idle, canChangePassword },
       });
       const members = await tx.userRole.count({ where: { roleId: id } });
-      return { id, code: role.code, name: patch.name ?? role.name, isSystemTemplate: role.isSystemTemplate, idleTimeoutMinutes: idle, permissions: [...next].sort(), members };
+      return { id, code: role.code, name: patch.name ?? role.name, isSystemTemplate: role.isSystemTemplate, idleTimeoutMinutes: idle, canChangePassword, permissions: [...next].sort(), members };
     });
   }
 

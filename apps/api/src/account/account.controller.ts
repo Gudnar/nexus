@@ -44,7 +44,7 @@ export class AccountController {
     @Ctx() ctx: RequestContext,
     @Body(new ZodPipe(ChangePasswordRequest)) body: { currentPassword: string; newPassword: string },
   ): Promise<void> {
-    await this.account.changePassword(ctx.auth.userId, ctx.auth.sessionId, body.currentPassword, body.newPassword);
+    await this.account.changePassword(ctx.auth.userId, ctx.auth.sessionId, body.currentPassword, body.newPassword, ctx.auth);
     await this.audit(ctx, "account.password_changed");
   }
 
